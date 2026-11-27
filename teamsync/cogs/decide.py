@@ -1,11 +1,14 @@
+import logging
 from datetime import datetime, timedelta, timezone
 
 import discord
 from discord import app_commands
 from discord.ext import commands
 
+from teamsync.ai import summarizer
 from teamsync.db import decisions, stances
-from teamsync.models import Decision
+from teamsync.models import Decision, Stance
+from teamsync.ui import reveal as reveal_ui
 from teamsync.ui.progress import build_progress_text
 from teamsync.ui.stance_form import STANCE_BUTTON_PREFIX, handle_stance_click, make_stance_view
 
@@ -17,6 +20,8 @@ QUESTION_MAX_LEN = 200
 OPTION_MAX_LEN = 80          # B 的立場選單會顯示選項文字，Discord 選單標籤上限 100 字
 THREAD_NAME_MAX_LEN = 100    # Discord 討論串名稱上限
 THREAD_ARCHIVE_MINUTES = 10080  # 7 天；決定可能開好幾天，避免討論串提早封存
+
+log = logging.getLogger(__name__)
 
 
 # ---------- 純函式：輸入驗證與文字（tests/test_decisions.py 測這些） ----------
@@ -66,6 +71,22 @@ def format_decision(decision: Decision) -> str:
 
 def thread_name(decision: Decision) -> str:
     return f"#{decision.id} {decision.question}"[:THREAD_NAME_MAX_LEN]
+
+
+def reveal_error(decision: Decision | None, user_id: int) -> str | None:
+    """不能揭曉時回傳原因，可以揭曉時回傳 None。"""
+    if decision is None:
+        return "找不到這個決定。"
+    if user_id != decision.proposer_id:
+        return "只有提議者可以揭曉。"
+    if decision.status != decisions.STATUS_OPEN:
+        return "這個決定已經揭曉過了。"
+    return None
+
+
+def named_user_ids(rows: list[Stance]) -> list[int]:
+    """只有選擇具名的人需要查名字；匿名表態的使用者 ID 不會被拿去查，也不會傳給顯示函式。"""
+    return sorted({s.user_id for s in rows if not s.anonymous})
 
 
 # ---------- /decide 的表單與流程 ----------
@@ -128,22 +149,67 @@ class DecideCog(commands.Cog):
             return
         await interaction.response.send_modal(DecideModal())
 
-    @app_commands.command(name="reveal", description="揭曉所有人的表態")
+    @app_commands.command(name="reveal", description="揭曉所有人的表態（限提議者）")
     @app_commands.describe(decision_id="決定編號（# 後面的數字）")
+    @app_commands.guild_only()
     async def reveal(self, interaction: discord.Interaction, decision_id: int):
-        # skeleton：原樣印出資料。TODO(A, PR 2)：限提議者、改狀態、換成 B 的 embed 與 C 的 AI 流程
         decision = await decisions.get_decision(decision_id)
-        if decision is None:
-            await interaction.response.send_message("找不到這個決定。", ephemeral=True)
+        error = reveal_error(decision, interaction.user.id)
+        if error:
+            await interaction.response.send_message(error, ephemeral=True)
             return
-        rows = await stances.get_stances(decision_id)
-        labels = {o.id: o.label for o in decision.options}
-        lines = [f"**決定 #{decision.id} 原始資料：{decision.question}**"]
-        lines += [f"<@{s.user_id}>｜{labels[s.option_id]}｜{s.stance.value}｜{s.reason or '-'}" for s in rows]
-        if not rows:
-            lines.append("（還沒有人表態）")
-        await interaction.response.send_message("\n".join(lines),
-                                                allowed_mentions=discord.AllowedMentions.none())
+
+        # 先改狀態再做其他事：揭曉過程中有人按表態，B 的 is_open() 檢查就會擋下
+        await decisions.set_status(decision.id, decisions.STATUS_REVEALED)
+        decision.status = decisions.STATUS_REVEALED
+        await interaction.response.defer(ephemeral=True, thinking=True)  # 查名字與發訊息可能超過 3 秒
+
+        rows = await stances.get_stances(decision.id)
+        names = await self._display_names(interaction.guild, named_user_ids(rows))
+        target = await self._reveal_channel(decision, interaction)
+        try:
+            await target.send(embed=reveal_ui.build_reveal_embed(decision, rows, names),
+                              allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException:
+            # 揭曉訊息沒發出去就退回 open，提議者可以再試一次
+            await decisions.set_status(decision.id, decisions.STATUS_OPEN)
+            log.exception("決定 #%s 揭曉訊息發送失敗", decision.id)
+            await interaction.followup.send("揭曉訊息發送失敗，狀態已還原，請稍後再試。", ephemeral=True)
+            return
+        await interaction.followup.send(f"決定 #{decision.id} 已揭曉，之後不能再表態。", ephemeral=True)
+
+        # AI 整理失敗不影響揭曉（C 會記 failed；這裡再兜底，避免例外冒到指令層）
+        try:
+            await summarizer.run_summary_flow(self.bot, decision, rows)
+        except Exception:
+            log.exception("決定 #%s 的 AI 整理流程失敗", decision.id)
+            await interaction.followup.send("AI 整理沒有完成，揭曉結果不受影響。", ephemeral=True)
+
+    async def _display_names(self, guild: discord.Guild, user_ids: list[int]) -> dict[int, str]:
+        # bot 沒開 members intent，快取裡通常沒有成員，查不到就用 API 抓；離開伺服器的人退回 mention
+        names = {}
+        for uid in user_ids:
+            member = guild.get_member(uid)
+            if member is None:
+                try:
+                    member = await guild.fetch_member(uid)
+                except discord.HTTPException:
+                    member = None
+            names[uid] = member.display_name if member else f"<@{uid}>"
+        return names
+
+    async def _reveal_channel(self, decision: Decision, interaction: discord.Interaction):
+        # 揭曉發在該決定的討論串；沒有討論串（開串失敗的備援情況）就發在執行指令的頻道
+        if decision.thread_id:
+            channel = self.bot.get_channel(decision.thread_id)
+            if channel is None:
+                try:
+                    channel = await self.bot.fetch_channel(decision.thread_id)
+                except discord.HTTPException:
+                    channel = None
+            if channel is not None:
+                return channel
+        return interaction.channel
 
     @commands.Cog.listener()
     async def on_interaction(self, interaction: discord.Interaction):

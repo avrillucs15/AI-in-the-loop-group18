@@ -1,13 +1,19 @@
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
+import discord
 import pytest
 
+from teamsync.ai import summarizer
+from teamsync.cogs import decide as decide_cog
 from teamsync.cogs.decide import (
-    DEFAULT_DEADLINE, THREAD_NAME_MAX_LEN, format_decision, parse_deadline, parse_options, parse_question,
-    thread_name,
+    DEFAULT_DEADLINE, THREAD_NAME_MAX_LEN, DecideCog, format_decision, named_user_ids, parse_deadline,
+    parse_options, parse_question, reveal_error, thread_name,
 )
-from teamsync.db import decisions
+from teamsync.db import decisions, stances
 from teamsync.db.connection import init_db
+from teamsync.models import Stance, StanceType
 
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=timezone.utc)  # 台灣時間 11/24 20:00
 
@@ -102,3 +108,122 @@ async def test_thread_name_is_truncated_to_discord_limit(decision):
     decision.question = "很長" * 100
     assert len(thread_name(decision)) == THREAD_NAME_MAX_LEN
     assert thread_name(decision).startswith(f"#{decision.id} ")
+
+
+# ---------- /reveal 的判斷（純函式） ----------
+
+async def test_reveal_error_allows_only_proposer_on_open_decision(decision):
+    assert reveal_error(decision, 3) is None
+    assert reveal_error(None, 3) == "找不到這個決定。"
+    assert reveal_error(decision, 99) == "只有提議者可以揭曉。"
+    decision.status = decisions.STATUS_REVEALED
+    assert reveal_error(decision, 3) == "這個決定已經揭曉過了。"
+    decision.status = decisions.STATUS_CONCLUDED
+    assert reveal_error(decision, 3) is not None
+
+
+def test_named_user_ids_excludes_anonymous_stances():
+    rows = [Stance(10, 1, StanceType.SUPPORT, anonymous=True),
+            Stance(11, 1, StanceType.OPPOSE, "太趕", anonymous=False),
+            Stance(11, 2, StanceType.SUPPORT, anonymous=False)]
+    assert named_user_ids(rows) == [11]
+
+
+# ---------- /reveal 整條流程（用假的 Discord 物件） ----------
+
+PROPOSER = 3
+
+
+def fake_interaction(user_id: int):
+    guild = SimpleNamespace(get_member=lambda uid: None,
+                            fetch_member=AsyncMock(side_effect=lambda uid: SimpleNamespace(display_name=f"user{uid}")))
+    return SimpleNamespace(user=SimpleNamespace(id=user_id), guild=guild, channel=SimpleNamespace(send=AsyncMock()),
+                           response=SimpleNamespace(send_message=AsyncMock(), defer=AsyncMock()),
+                           followup=SimpleNamespace(send=AsyncMock()))
+
+
+@pytest.fixture
+async def revealable(decision, monkeypatch):
+    """一個有討論串、兩人表態（10 匿名、11 具名）的決定，並把 B、C 的函式換成可觀察的假函式。"""
+    await decisions.set_message(decision.id, 500, 600)
+    opt_a = decision.options[0].id
+    await stances.save_stances(decision.id, 10, [Stance(10, opt_a, StanceType.SUPPORT)])
+    await stances.save_stances(decision.id, 11, [Stance(11, opt_a, StanceType.OPPOSE, "太趕", anonymous=False)])
+    thread = SimpleNamespace(send=AsyncMock())
+    bot = SimpleNamespace(get_channel=lambda cid: thread if cid == 500 else None, fetch_channel=AsyncMock())
+    embed = discord.Embed(title="揭曉")
+    build = MagicMock(return_value=embed)
+    flow = AsyncMock()
+    monkeypatch.setattr(decide_cog.reveal_ui, "build_reveal_embed", build)
+    monkeypatch.setattr(summarizer, "run_summary_flow", flow)
+    return SimpleNamespace(decision=decision, cog=DecideCog(bot), bot=bot, thread=thread, embed=embed,
+                           build=build, flow=flow)
+
+
+async def run_reveal(r, user_id=PROPOSER):
+    interaction = fake_interaction(user_id)
+    await DecideCog.reveal.callback(r.cog, interaction, r.decision.id)
+    return interaction
+
+
+async def test_reveal_posts_embed_to_thread_then_runs_ai_flow(revealable):
+    r = revealable
+    interaction = await run_reveal(r)
+
+    assert (await decisions.get_decision(r.decision.id)).status == "revealed"
+    r.thread.send.assert_awaited_once()
+    assert r.thread.send.call_args.kwargs["embed"] is r.embed
+    shown_decision, rows, names = r.build.call_args.args
+    assert shown_decision.status == "revealed" and len(rows) == 2
+    assert names == {11: "user11"}                      # 匿名的 10 不會被查名字
+    interaction.guild.fetch_member.assert_awaited_once_with(11)
+    r.flow.assert_awaited_once()
+    assert r.flow.call_args.args[0] is r.bot
+
+
+async def test_reveal_rejects_non_proposer_without_changing_status(revealable):
+    r = revealable
+    interaction = await run_reveal(r, user_id=99)
+
+    interaction.response.send_message.assert_awaited_once_with("只有提議者可以揭曉。", ephemeral=True)
+    assert (await decisions.get_decision(r.decision.id)).status == "open"
+    r.thread.send.assert_not_awaited()
+    r.flow.assert_not_awaited()
+
+
+async def test_reveal_twice_is_rejected(revealable):
+    r = revealable
+    await run_reveal(r)
+    second = await run_reveal(r)
+
+    second.response.send_message.assert_awaited_once_with("這個決定已經揭曉過了。", ephemeral=True)
+    assert r.thread.send.await_count == 1
+
+
+async def test_ai_failure_does_not_undo_reveal(revealable):
+    r = revealable
+    r.flow.side_effect = summarizer.SummarizerError("API down")
+    interaction = await run_reveal(r)
+
+    assert (await decisions.get_decision(r.decision.id)).status == "revealed"
+    r.thread.send.assert_awaited_once()
+    assert "AI 整理沒有完成" in interaction.followup.send.call_args.args[0]
+
+
+async def test_failed_reveal_message_restores_open_status(revealable):
+    r = revealable
+    r.thread.send.side_effect = discord.HTTPException(MagicMock(status=403, reason="Forbidden"), "no access")
+    interaction = await run_reveal(r)
+
+    assert (await decisions.get_decision(r.decision.id)).status == "open"
+    assert "狀態已還原" in interaction.followup.send.call_args.args[0]
+    r.flow.assert_not_awaited()
+
+
+async def test_reveal_without_thread_posts_in_current_channel(revealable):
+    r = revealable
+    await decisions.set_message(r.decision.id, None, 600)   # /decide 開串失敗的備援情況
+    interaction = await run_reveal(r)
+
+    interaction.channel.send.assert_awaited_once()
+    r.thread.send.assert_not_awaited()

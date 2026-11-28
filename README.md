@@ -21,6 +21,23 @@ AI 摘要函式與資料庫儲存已完成，但尚未接入 `/reveal` 的提議
 4. 啟動：`python -m teamsync.bot`，看到「已登入」即成功
 5. 在 Discord 試 `/ping`、`/decide 問題 | 選項A | 選項B`、按「表態」、`/reveal 編號`
 
+## 環境變數
+
+bot 啟動時會從專案根目錄的 `.env` 讀取設定（`teamsync/config.py`）。
+
+| 變數 | 必填 | 說明 |
+| --- | --- | --- |
+| `DISCORD_TOKEN` | 是 | Discord Developer Portal → Bot 頁取得的 bot token |
+| `GUILD_ID` | 是 | 要註冊 slash command 的伺服器 ID（純數字，見「事前準備」第 3 步） |
+| `DB_PATH` | 否 | SQLite 資料庫檔案路徑，預設 `teamsync.db`；檔案不存在會自動建立 |
+| `ANTHROPIC_API_KEY` | 使用 AI 整理時必填 | Anthropic API key，到 Anthropic Console 建立 |
+| `ANTHROPIC_MODEL` | 使用 AI 整理時必填 | AI 整理使用的 Claude 模型 ID，例如 `claude-sonnet-5-5` |
+
+- 缺少 `DISCORD_TOKEN` 或 `GUILD_ID` 時 bot 會直接啟動失敗（`KeyError`）；`GUILD_ID` 不是數字會出現 `ValueError`。
+- `ANTHROPIC_API_KEY` 與 `ANTHROPIC_MODEL` 留空時 bot 仍可啟動，表態與揭曉照常運作，但 AI 整理會無法使用。要用 AI 整理就兩個都要填。
+
+> ⚠️ **不要 commit `.env`**：裡面有 bot token 與 API key 等機密。`.env` 已列在 `.gitignore`，請只修改 `.env.example` 來新增或說明變數（不要填入真實值）。若不小心把 token 推上 GitHub，請立刻到 Developer Portal 重設 token。
+
 ## 測試
 
 `pytest`

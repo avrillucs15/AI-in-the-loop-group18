@@ -28,7 +28,7 @@ async def create_decision(guild_id: int, channel_id: int, proposer_id: int, ques
             opts.append(Option(id=cur.lastrowid, label=label, text=text))
         await db.commit()
     return Decision(id=decision_id, proposer_id=proposer_id, question=question,
-                    deadline=deadline, status="open", options=opts)
+                    deadline=deadline, status="open", options=opts, channel_id=channel_id)
 
 
 async def set_message(decision_id: int, thread_id: int | None, message_id: int) -> None:
@@ -50,7 +50,8 @@ async def get_decision(decision_id: int) -> Decision | None:
         opts = [Option(id=r["id"], label=r["label"], text=r["text"]) for r in await cur.fetchall()]
     return Decision(id=row["id"], proposer_id=row["proposer_id"], question=row["question"],
                     deadline=datetime.fromisoformat(row["deadline"]), status=row["status"],
-                    options=opts, thread_id=row["thread_id"], message_id=row["message_id"])
+                    options=opts, thread_id=row["thread_id"], message_id=row["message_id"],
+                    channel_id=row["channel_id"])
 
 
 async def get_by_message(message_id: int) -> Decision | None:

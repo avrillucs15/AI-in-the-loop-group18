@@ -1,4 +1,4 @@
-"""表態表單：每個選項一個立場選單、具名選單、送出鈕；有保留／反對時彈出理由表單。"""
+"""表態表單：每個選項一個立場選單、具名選單、送出鈕；保留／反對時彈出理由表單。"""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ FORM_TIMEOUT = 600         # 秒；需小於 interaction token 的 15 分鐘，�
 
 STANCE_LABELS = {
     StanceType.SUPPORT: "支持",
-    StanceType.RESERVED: "有保留",
+    StanceType.RESERVED: "保留",
     StanceType.OPPOSE: "反對",
 }
 NEEDS_REASON = {StanceType.RESERVED, StanceType.OPPOSE}
@@ -41,7 +41,7 @@ def options_needing_reason(decision: Decision, choices: dict[int, StanceType]) -
 
 def build_stances(user_id: int, decision: Decision, choices: dict[int, StanceType],
                   reasons: dict[int, str], anonymous: bool) -> list[Stance]:
-    """把表單內容轉成要存的 Stance；每個選項都要選，有保留／反對必須寫理由。"""
+    """把表單內容轉成要存的 Stance；每個選項都要選，保留／反對必須寫理由。"""
     missing = [o.label for o in decision.options if o.id not in choices]
     if missing:
         raise StanceFormError(f"還沒選擇立場：{'、'.join(missing)}")
@@ -146,7 +146,7 @@ class ReasonModal(discord.ui.Modal):
             field = discord.ui.TextInput(
                 label=f"{o.label}（{STANCE_LABELS[stance]}）{o.text}"[:45],
                 style=discord.TextStyle.paragraph,
-                placeholder=f"為什麼{STANCE_LABELS[stance]}？會在揭曉時顯示"[:100],
+                placeholder="請寫下你的理由，會在揭曉時顯示",
                 default=form.reasons.get(o.id),
                 required=True, max_length=REASON_MAX_LENGTH,
             )
@@ -234,7 +234,7 @@ async def handle_stance_click(interaction: discord.Interaction, decision_id: int
     previous = [s for s in await get_stances(decision_id) if s.user_id == interaction.user.id]
     view = StanceFormView(decision, interaction.user.id, previous)
     intro = [f"**決定 #{decision.id}：{decision.question}**",
-             "替每個選項選擇立場；選「有保留」或「反對」時，按送出後要填寫理由。"]
+             "替每個選項選擇立場；選「保留」或「反對」時，按送出後要填寫理由。"]
     if previous:
         intro.append("你已經表態過，下面是上一次的選擇；送出後會覆蓋。")
     await interaction.response.send_message("\n".join(intro), view=view, ephemeral=True)

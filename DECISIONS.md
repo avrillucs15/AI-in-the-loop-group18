@@ -62,6 +62,7 @@
 
 ## 2026-11-29 Merge Day - clone test
 | 發現的問題 | 解決方案 |
+| --- | --- |
 | PR [#9](https://github.com/avrillucs15/AI-in-the-loop-group18/pull/9) 新增的 .env 設置被 PR [#13](https://github.com/avrillucs15/AI-in-the-loop-group18/pull/13) 覆蓋了 | 在 commit 95732ab 補回 |
 | AI summary 的功能無法正確回應 | 新增 issue [#17](https://github.com/avrillucs15/AI-in-the-loop-group18/issues/17) 之後解決 |
 | 二選一決策過於笨重 | 暫定可能開放只開一個選項，大家回覆支持或不支持就等於要跟不要，之後確定 |

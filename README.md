@@ -16,8 +16,9 @@
 
 1. 需要 Python 3.11 以上：clone 此 repo 並進入資料夾
 2. 建立虛擬環境並安裝套件：`python -m venv .venv`，`source .venv/bin/activate` 啟用後 `pip install -r requirements.txt`
-3. copy `.env` from `.env.example`: `cp .env.example .env`
-3. 在 `.env` 填入 `DISCORD_TOKEN` 與 `GUILD_ID`。若要執行 AI prompt suite，另填 `ANTHROPIC_API_KEY` 與 `ANTHROPIC_MODEL`
+3. 建立 `.env`：在專案根目錄複製範例檔，再填入設定（見下方「環境變數」）
+   - macOS / Linux：`cp .env.example .env`
+   - Windows（PowerShell）：`Copy-Item .env.example .env`
 4. 啟動：`python -m teamsync.bot`，看到「已登入」即成功
 5. 在 Discord 試 `/ping`、`/decide 問題 | 選項A | 選項B`、按「表態」、`/reveal 編號`
 

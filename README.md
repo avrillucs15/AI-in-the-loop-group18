@@ -66,13 +66,13 @@ bot 啟動時會從專案根目錄的 `.env` 讀取設定（`teamsync/config.py`
 `teamsync/` 內分為 `db/`（資料存取）、`cogs/`（slash command）、`ui/`（按鈕與顯示）、`ai/`（AI 整理）、`records/`（決策紀錄）。
 
 ## 範例
-1. 使用 `/decide` 建立一個決定
+1. 使用 `/decide` 建立一個決定 <br>
    <img width="697" height="344" alt="image" src="https://github.com/user-attachments/assets/de83589c-f836-4637-8891-c72b3410e4f0" />
-2. 點按「表態」按鈕並表態
+2. 點按「表態」按鈕並表態 <br>
    <img width="713" height="458" alt="image" src="https://github.com/user-attachments/assets/179732ba-a5d6-4c60-b52c-d47c610ae9ca" />
-3. 若選擇「保留」或「反對」，輸入保留或反對的理由
+3. 若選擇「保留」或「反對」，輸入保留或反對的理由 <br>
    <img width="575" height="613" alt="image" src="https://github.com/user-attachments/assets/e58b2c4b-5e55-447b-a918-847bad48647b" />
-4. 填寫完畢
+4. 填寫完畢 <br>
    <img width="680" height="250" alt="image" src="https://github.com/user-attachments/assets/fcf5cb7d-af67-4e7e-a367-3a5b37892e1e" />
-5. 使用 `/reveal` 揭曉決定
+5. 使用 `/reveal` 揭曉決定 <br>
    <img width="718" height="615" alt="image" src="https://github.com/user-attachments/assets/e4b31a58-db71-4b96-9953-cadce307e63f" />

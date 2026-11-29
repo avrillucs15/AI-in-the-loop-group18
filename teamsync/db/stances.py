@@ -31,5 +31,12 @@ async def get_stances(decision_id: int) -> list[Stance]:
 
 
 async def get_responder_ids(decision_id: int) -> list[int]:
-    # TODO(B, PR 1)
-    return []
+    """已表態的使用者 ID，不重複，依最近一次送出表態的時間排序（重新表態會整批覆蓋）。"""
+    async with connect() as db:
+        cur = await db.execute(
+            "SELECT user_id FROM stances WHERE decision_id = ?"
+            " GROUP BY user_id ORDER BY MIN(updated_at), user_id",
+            (decision_id,),
+        )
+        rows = await cur.fetchall()
+    return [r[0] for r in rows]

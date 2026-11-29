@@ -28,6 +28,7 @@ class Decision:
     options: list[Option] = field(default_factory=list)
     thread_id: int | None = None
     message_id: int | None = None
+    channel_id: int | None = None
 
 
 @dataclass

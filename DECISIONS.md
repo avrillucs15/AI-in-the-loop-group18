@@ -40,3 +40,23 @@
 
 ## 2026-11-23 更換code steward
 從stue1202換成avrillucs15
+
+## 2026-11-23 CP2 分工與 code steward 輪值
+- 原則：每人負責一條縱向路徑（指令 → 模組 → 自己的資料表檔案），只透過 models.py 與函式介面合作；walking skeleton 全員共同完成，之後每人 2 個 PR
+- PuiPui32071 決定流程｜cogs/decide.py、db/decisions.py
+  - PR 1：/decide 改用彈出表單（問題、2–3 選項、期限）、開討論串與首則訊息、揭曉後拒絕表態的狀態檢查、get_by_message()、set_status() + 測試
+  - PR 2：/reveal 限提議者、狀態轉換、串接 avrillucs1 的揭曉顯示與 mengzeleecs15 的 AI 流程
+- avrillucs1 表態｜ui/stance_form.py、ui/reveal.py、db/stances.py
+  - PR 1：立場選單、具名選單、理由表單（保留／反對必填）、可重新表態、get_responder_ids()
+  - PR 2：tally()、揭曉 embed（匿名／具名）+ test_reveal.py
+- mengzeleecs15 AI 整理｜ai/、db/summaries.py
+  - PR 1：summarize()、system prompt、save_summary()、prompt test suite 執行腳本
+  - PR 2：run_summary_flow()（私訊提議者確認、發布、AI 失敗處理）
+- stue1202 進度與結論｜ui/progress.py、cogs/conclude.py、records/、db/conclusions.py
+  - PR 1：build_progress_text()、refresh_progress() + 測試
+  - PR 2：/conclude、render_record()、save_conclusion() + 測試
+- Code steward（作者 → steward）：PuiPui32071 → avrillucs1、avrillucs1 → mengzeleecs15、mengzeleecs15 → stue1202、stue1202 → PuiPui32071；12 小時內回覆，至少一則實質留言；每個 PR 的 steward 記在本檔
+- 期限：PR 1 於 11/24 晚發出、11/25 晚前 merge；PR 2 於 11/27 18:00 前 merge（功能凍結）
+- 備案：11/26 中午 AI 整理仍無法運作 → 改為不使用 AI，mengzeleecs15 改接評估報告
+- 主導：全員會議（PuiPui32071 記錄）
+

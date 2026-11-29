@@ -16,7 +16,8 @@ AI 摘要與提議者私訊確認／發布流程已完成，但尚待接入 `/re
 ## Setup
 
 1. 需要 Python 3.11 以上：clone 此 repo 並進入資料夾
-2. 建立虛擬環境並安裝套件：`python -m venv .venv`，啟用後 `pip install -r requirements.txt`
+2. 建立虛擬環境並安裝套件：`python -m venv .venv`，`source .venv/bin/activate` 啟用後 `pip install -r requirements.txt`
+3. copy `.env` from `.env.example`: `cp .env.example .env`
 3. 在 `.env` 填入 `DISCORD_TOKEN` 與 `GUILD_ID`。若要執行 AI prompt suite，另填 `ANTHROPIC_API_KEY` 與 `ANTHROPIC_MODEL`
 4. 啟動：`python -m teamsync.bot`，看到「已登入」即成功
 5. 在 Discord 試 `/ping`、`/decide 問題 | 選項A | 選項B`、按「表態」、`/reveal 編號`

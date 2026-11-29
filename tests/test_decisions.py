@@ -160,8 +160,8 @@ async def revealable(decision, monkeypatch):
                            build=build, flow=flow)
 
 
-async def run_reveal(r, user_id=PROPOSER):
-    interaction = fake_interaction(user_id)
+async def run_reveal(r, user_id=PROPOSER, interaction=None):
+    interaction = interaction or fake_interaction(user_id)
     await DecideCog.reveal.callback(r.cog, interaction, r.decision.id)
     return interaction
 
@@ -227,3 +227,29 @@ async def test_reveal_without_thread_posts_in_current_channel(revealable):
 
     interaction.channel.send.assert_awaited_once()
     r.thread.send.assert_not_awaited()
+
+
+async def test_failed_defer_leaves_decision_open(revealable):
+    # review #1：defer 失敗時狀態不能已經是 revealed，否則決定會卡住
+    r = revealable
+    interaction = fake_interaction(PROPOSER)
+    interaction.response.defer.side_effect = discord.NotFound(MagicMock(status=404, reason="Not Found"),
+                                                              "Unknown interaction")
+    with pytest.raises(discord.NotFound):
+        await run_reveal(r, interaction=interaction)
+
+    assert (await decisions.get_decision(r.decision.id)).status == "open"
+    r.thread.send.assert_not_awaited()
+
+
+async def test_non_http_error_before_sending_restores_open_status(revealable):
+    # review #2：查名字等步驟丟出非 HTTPException 的錯誤，也要退回 open 並提示提議者
+    r = revealable
+    interaction = fake_interaction(PROPOSER)
+    interaction.guild.fetch_member.side_effect = RuntimeError("boom")
+    await run_reveal(r, interaction=interaction)
+
+    assert (await decisions.get_decision(r.decision.id)).status == "open"
+    assert "狀態已還原" in interaction.followup.send.call_args.args[0]
+    r.thread.send.assert_not_awaited()
+    r.flow.assert_not_awaited()

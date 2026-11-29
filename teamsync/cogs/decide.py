@@ -159,22 +159,23 @@ class DecideCog(commands.Cog):
             await interaction.response.send_message(error, ephemeral=True)
             return
 
-        # 先改狀態再做其他事：揭曉過程中有人按表態，B 的 is_open() 檢查就會擋下
+        # 先 defer 再改狀態：defer 失敗（例如超過 3 秒）時狀態還沒動，決定不會卡在 revealed
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        # 改狀態要在查資料、發訊息之前：揭曉過程中有人按表態，B 的 is_open() 檢查就會擋下
         await decisions.set_status(decision.id, decisions.STATUS_REVEALED)
         decision.status = decisions.STATUS_REVEALED
-        await interaction.response.defer(ephemeral=True, thinking=True)  # 查名字與發訊息可能超過 3 秒
 
-        rows = await stances.get_stances(decision.id)
-        names = await self._display_names(interaction.guild, named_user_ids(rows))
-        target = await self._reveal_channel(decision, interaction)
         try:
+            rows = await stances.get_stances(decision.id)
+            names = await self._display_names(interaction.guild, named_user_ids(rows))
+            target = await self._reveal_channel(decision, interaction)
             await target.send(embed=reveal_ui.build_reveal_embed(decision, rows, names),
                               allowed_mentions=discord.AllowedMentions.none())
-        except discord.HTTPException:
-            # 揭曉訊息沒發出去就退回 open，提議者可以再試一次
+        except Exception:
+            # 揭曉沒完成（查資料、查名字、找頻道、發訊息任一步出錯）就退回 open，提議者可以再試一次
             await decisions.set_status(decision.id, decisions.STATUS_OPEN)
-            log.exception("決定 #%s 揭曉訊息發送失敗", decision.id)
-            await interaction.followup.send("揭曉訊息發送失敗，狀態已還原，請稍後再試。", ephemeral=True)
+            log.exception("決定 #%s 揭曉失敗", decision.id)
+            await interaction.followup.send("揭曉失敗，狀態已還原，請稍後再試。", ephemeral=True)
             return
         await interaction.followup.send(f"決定 #{decision.id} 已揭曉，之後不能再表態。", ephemeral=True)
 

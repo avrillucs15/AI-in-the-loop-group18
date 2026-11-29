@@ -60,6 +60,23 @@
 - 備案：11/26 中午 AI 整理仍無法運作 → 改為不使用 AI，mengzeleecs15 改接評估報告
 - 主導：全員會議（PuiPui32071 記錄）
 
+## 2026-11-29 Merge day：merge plan 與結果（補登）
+> 依據 CP2 規劃文件（11/23）§5.2、§6：原訂 11/26 晚上 merge day，由 steward 事先寫 merge plan；預期靠 stub「誰先 merge 都能跑」。11/26 沒有舉行，也沒有事先寫計畫。#15、#13、#14、#12、#16 於 11/29 中午各自線上 merge，以下為事後補寫；#19、#20、#18 與 fresh-clone 測試於 11/29 晚上四人在語音上一起進行。工作單見 `docs/merge_day.md`。
+
+**Steward：** avrillucs15
+
+**順序與理由：**
+1. #15 揭曉顯示、#13 AI 確認流程、#14 表態表單：各自只改自己的檔案
+2. #12 /reveal 完整版：呼叫 #15、#13 的函式並依賴 #14 的 `is_open()`，放最後才不會只顯示 stub、揭曉後還能表態
+3. #16 DECISIONS.md 更新
+4. #19 表態人數 → #18 README → #20 /conclude：D 的分支落後 main 最多，最後處理；#18 與 #20 都改 README
+
+**預期衝突：** #12 落後 main，須先合併再測；D 的舊分支要從最新 main 重開；#18 與 #20 都改 `README.md`。
+**不 merge：** 無。D 的舊分支沒有開 PR，改開 #19、#20。
+**完成的定義：** main 上 `pytest` 全過，從新的 clone 照 README 能跑完 `/decide` → 表態 → `/reveal` → AI 整理 → `/conclude`。
+
+**Outcome（2026-11-29）：** merged #15、#13、#14、#12、#16、#19、#18、#20，沒有關閉的 PR。沒有 git 衝突，但 #13 修改 README 時覆蓋了 #9 新增的 .env 設定，由李崑銘的 fresh-clone 測試發現，在 95732ab 補回（#18）。補回後照 README 可以設定；`/decide` → 表態 → `/reveal` 可以跑完，AI 整理沒有正確回應（#17）。main 的 pytest 通過，四人都能在自己電腦跑 main。留到 CP2 之後：#17，以及下表的兩個設計問題。
+
 ## 2026-11-29 Merge Day - clone test
 | 發現的問題 | 解決方案 |
 | --- | --- |

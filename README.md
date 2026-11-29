@@ -2,10 +2,9 @@
 
 讓團隊在 Discord 做決定前，每個人先私下表態（支持／有保留／反對），再同時揭曉。
 
-## 目前狀態
+## 架構
+<img width="1344" height="820" alt="image" src="https://github.com/user-attachments/assets/917e5064-d9a3-421d-9a4d-55074c1387f3" />
 
-Discord 流程目前仍是 walking skeleton：`/decide` 發起決定、按「表態」會固定記錄為支持選項 A、`/reveal` 印出原始資料。
-AI 摘要與提議者私訊確認／發布流程已完成，但尚待接入 `/reveal`；`/conclude`（提議者在揭曉後填最終決定與保留意見處理方式，bot 貼出可放進 DECISIONS.md 的紀錄）已完成。
 
 ## 事前準備：建立 Discord bot
 
@@ -16,8 +15,10 @@ AI 摘要與提議者私訊確認／發布流程已完成，但尚待接入 `/re
 ## Setup
 
 1. 需要 Python 3.11 以上：clone 此 repo 並進入資料夾
-2. 建立虛擬環境並安裝套件：`python -m venv .venv`，啟用後 `pip install -r requirements.txt`
-3. 在 `.env` 填入 `DISCORD_TOKEN` 與 `GUILD_ID`。若要執行 AI prompt suite，另填 `ANTHROPIC_API_KEY` 與 `ANTHROPIC_MODEL`
+2. 建立虛擬環境並安裝套件：`python -m venv .venv`，`source .venv/bin/activate` 啟用後 `pip install -r requirements.txt`
+3. 建立 `.env`：在專案根目錄複製範例檔，再填入設定（見下方「環境變數」）
+   - macOS / Linux：`cp .env.example .env`
+   - Windows（PowerShell）：`Copy-Item .env.example .env`
 4. 啟動：`python -m teamsync.bot`，看到「已登入」即成功
 5. 在 Discord 試 `/ping`、`/decide 問題 | 選項A | 選項B`、按「表態」、`/reveal 編號`
 
@@ -38,6 +39,19 @@ bot 啟動時會從專案根目錄的 `.env` 讀取設定（`teamsync/config.py`
 
 > ⚠️ **不要 commit `.env`**：裡面有 bot token 與 API key 等機密。`.env` 已列在 `.gitignore`，請只修改 `.env.example` 來新增或說明變數（不要填入真實值）。若不小心把 token 推上 GitHub，請立刻到 Developer Portal 重設 token。
 
+## 使用方式
+| 指令 | 說明 |
+| --- | --- |
+| `/decide` | 發起一個決策，在彈出表單中填入問題、兩到三個選項與期限；bot 會開一個討論串並放上「表態」按鈕 |
+| `/reveal` | 揭曉所有人的表態，限提議者使用；揭曉後不能再表態 |
+| `/conclude` | 記錄最終決定與保留意見的處理方式，限提議者使用；bot 會產生可直接貼進 DECISIONS.md 的紀錄 |
+| `/ping` | 確認 bot 是否正常運作 |
+
+| 按鈕與自動功能 | 說明 |
+| 表態 | 對每個選項選擇「支持／可以接受但有保留／反對」，選後兩者時必須填理由，並可選擇匿名或具名；只有自己看得到，揭曉前可以重新表態 |
+| 表態人數 | 討論串首則訊息會顯示已表態的人，但不顯示任何人的立場內容 |
+| AI 整理 | 揭曉後，AI 會把保留與反對意見整理成 2–3 個重點，先私訊提議者確認才發布，並標示「AI 整理」；AI 不會收到任何人的名字 |
+
 ## 測試
 
 `pytest`
@@ -51,3 +65,15 @@ bot 啟動時會從專案根目錄的 `.env` 讀取設定（`teamsync/config.py`
 ## 專案結構
 
 `teamsync/` 內分為 `db/`（資料存取）、`cogs/`（slash command）、`ui/`（按鈕與顯示）、`ai/`（AI 整理）、`records/`（決策紀錄）。
+
+## 範例
+1. 使用 `/decide` 建立一個決定 <br>
+   <img width="697" height="344" alt="image" src="https://github.com/user-attachments/assets/de83589c-f836-4637-8891-c72b3410e4f0" />
+2. 點按「表態」按鈕並表態 <br>
+   <img width="713" height="458" alt="image" src="https://github.com/user-attachments/assets/179732ba-a5d6-4c60-b52c-d47c610ae9ca" />
+3. 若選擇「保留」或「反對」，輸入保留或反對的理由 <br>
+   <img width="575" height="613" alt="image" src="https://github.com/user-attachments/assets/e58b2c4b-5e55-447b-a918-847bad48647b" />
+4. 填寫完畢 <br>
+   <img width="680" height="250" alt="image" src="https://github.com/user-attachments/assets/fcf5cb7d-af67-4e7e-a367-3a5b37892e1e" />
+5. 使用 `/reveal` 揭曉決定 <br>
+   <img width="718" height="615" alt="image" src="https://github.com/user-attachments/assets/e4b31a58-db71-4b96-9953-cadce307e63f" />

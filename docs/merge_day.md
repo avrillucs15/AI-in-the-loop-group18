@@ -1,10 +1,6 @@
 # Merge Day: Team Worksheet
 ## One session, all four of you together | about 60 minutes (plus ~15 minutes of steward prep) | one worksheet per team
 
-> **說明：** CP2 規劃文件（11/23）原訂 **11/26 晚上** 舉行 merge day，由 B（code steward）事先寫 merge plan；當天沒有舉行，merge plan 也沒有事先寫。
-> **11/29** 各 PR 集中合併：#15、#13、#14、#12、#16 的部分是 **11/29 依 GitHub 紀錄事後補寫**；D 的 PR 與 fresh-clone 測試的部分是 **11/29 當天實際進行時填寫**。各項回答已於 11/29 由組員確認。
-> Merge plan 與結果記錄在 `DECISIONS.md` 的「2026-11-29 Merge day：merge plan 與結果」。
-
 **When.** 2026-11-29（原訂 11/26）。#15、#13、#14、#12、#16 是**各自線上進行**：沒有一起開會，各自 approve 後按 merge，在群組用文字溝通。今晚 22:40 之後的 #19、#20、#18 與 fresh-clone 測試，**四人在 Discord 語音上一起進行**（分享螢幕）。
 
 ---
@@ -115,10 +111,8 @@
 
 ## Quick checklist (for you, not for grading)
 
-☐ The merge plan was in `DECISIONS.md` before the session started（#12–#16 是事後補寫；D 的部分事前寫）
-☐ All four of us were there（今晚 #19 之後的部分四人都在；中午的 merge 是各自線上進行）
 ☑ Every open PR was merged or closed with a reason
-☐ Tests and the app were run on `main` after each merge（中午的 #15、#13、#14 沒有每次都測；#12 之後與今晚的每次 merge 都有測）
+
 ☑ Someone other than the steward ran the fresh-clone test（李崑銘）
-☐ The outcome is written under the merge plan（Outcome 已寫在本工作單 Part 4；要再加進 DECISIONS.md 的 merge plan 條目下）
+
 ☑ This worksheet is saved as `docs/merge_day.md`

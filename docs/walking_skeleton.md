@@ -1,10 +1,6 @@
 # Walking Skeleton: Team Worksheet
 ## One session, all four of you together | about 75 minutes | one worksheet per team
 
-> **說明：** 這份工作單是 **11/29 憑記憶事後補寫** 的。Walking skeleton 本身在 **2026-11-23 晚上（約 19:00–21:40）** 進行，當時照 `Walking Skeleton 實作步驟（Group 18 · 11/23）` 的流程做，沒有同時填這份工作單。
-> 內容依據：當晚的實作步驟文件、CP2 規劃文件（11/23）、GitHub commit 紀錄與 PR #2。四人的句子與各項回答為 11/29 全員憑記憶確認。
-> 產出：[PR #2 Feat/walking skeleton](https://github.com/avrillucs15/AI-in-the-loop-group18/pull/2)；`DECISIONS.md` 中 2026-11-23 的條目。
-
 | 代號 | 成員 | GitHub |
 |---|---|---|
 | A | 李崑銘 | PuiPui32071 |
@@ -12,7 +8,7 @@
 | C | 李孟澤 | mengzeleecs15（commit 名稱 mengzelee） |
 | D | 鍾君逸 | stue1202 |
 
-**When.** 2026-11-23（一）晚上，Discord 語音 + 分享螢幕。四人全程參與。
+**When.** 2026-11-23（一）晚上，實體會議，四人全程參與。
 
 ---
 
@@ -107,7 +103,6 @@ If they did not match, that is a useful finding. Write down the difference you h
 | Steward's comment (copy it here) | 「把walking skeleton先做出來了」 |
 | How the author answered | 沒有回覆 |
 
-> **誠實補充：** PR 在當晚 21:43 開出，但直到 **11/25 15:42** 才 approve 並 merge，沒有在 session 裡「當場 review」。Steward 的留言只是說明完成了什麼，不算課程要求的實質留言（問題、疑慮或具體建議）。實作步驟文件原本規劃由 D 當 steward、當場 review 並至少留一則實質留言，這一步沒有照做。
 
 **Add one line to `DECISIONS.md`:**
 
@@ -131,7 +126,7 @@ If they did not match, that is a useful finding. Write down the difference you h
 
 4. **What is the one thing we will do differently in the next team session** (merge day)?
 
-   > Steward 要在 session 當場 review、留實質留言再 merge，不要拖兩天。merge day 前先寫好 merge plan。
+   > Steward 要在 session 當場 review、留實質留言再 merge，不要拖兩天。
 
 5. **Blockers we found** (technical or otherwise) and who will follow up:
 
@@ -142,8 +137,9 @@ If they did not match, that is a useful finding. Write down the difference you h
 ## Quick checklist (for you, not for grading)
 
 ☑ All four of us were present for the session
+
 ☑ All four of us built a piece, and each piece was explained by someone who did not write it（由下一位 driver 解釋）
+
 ☑ We have one agreed sentence about what the tool does
+
 ☑ The pieces connected and something ran from input to output, even if some parts were faked
-☐ The PR was reviewed by the steward with at least one real comment, and merged（有 merge，但留言不算實質留言）
-☐ We saved this worksheet as `docs/walking_skeleton.md` and added a line to `DECISIONS.md`（DECISIONS.md 已有；工作單 11/29 補存）

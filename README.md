@@ -5,7 +5,7 @@
 ## 目前狀態
 
 Discord 流程目前仍是 walking skeleton：`/decide` 發起決定、按「表態」會固定記錄為支持選項 A、`/reveal` 印出原始資料。
-AI 摘要與提議者私訊確認／發布流程已完成，但尚待接入 `/reveal`；立場選單、正式揭曉排版及 `/conclude` 也尚未完成。
+AI 摘要與提議者私訊確認／發布流程已完成，但尚待接入 `/reveal`；`/conclude`（提議者在揭曉後填最終決定與保留意見處理方式，bot 貼出可放進 DECISIONS.md 的紀錄）已完成。
 
 ## 事前準備：建立 Discord bot
 

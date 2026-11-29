@@ -4,7 +4,7 @@ from discord.ext import commands
 from teamsync import config
 from teamsync.db.connection import init_db
 
-EXTENSIONS: list[str] = ["teamsync.cogs.decide"]
+EXTENSIONS: list[str] = ["teamsync.cogs.decide", "teamsync.cogs.conclude"]
 
 
 class TeamSyncBot(commands.Bot):

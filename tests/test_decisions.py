@@ -8,8 +8,8 @@ import pytest
 from teamsync.ai import summarizer
 from teamsync.cogs import decide as decide_cog
 from teamsync.cogs.decide import (
-    DEFAULT_DEADLINE, THREAD_NAME_MAX_LEN, DecideCog, format_decision, named_user_ids, parse_deadline,
-    parse_options, parse_question, reveal_error, thread_name,
+    DEFAULT_DEADLINE, THREAD_NAME_MAX_LEN, DecideCog, format_decision, parse_deadline,
+    parse_options, parse_question, reveal_decision, reveal_error, thread_name,
 )
 from teamsync.db import decisions, stances
 from teamsync.db.connection import init_db
@@ -122,13 +122,6 @@ async def test_reveal_error_allows_only_proposer_on_open_decision(decision):
     assert reveal_error(decision, 3) is not None
 
 
-def test_named_user_ids_excludes_anonymous_stances():
-    rows = [Stance(10, 1, StanceType.SUPPORT, anonymous=True),
-            Stance(11, 1, StanceType.OPPOSE, "太趕", anonymous=False),
-            Stance(11, 2, StanceType.SUPPORT, anonymous=False)]
-    assert named_user_ids(rows) == [11]
-
-
 # ---------- /reveal 整條流程（用假的 Discord 物件） ----------
 
 PROPOSER = 3
@@ -150,13 +143,15 @@ async def revealable(decision, monkeypatch):
     await stances.save_stances(decision.id, 10, [Stance(10, opt_a, StanceType.SUPPORT)])
     await stances.save_stances(decision.id, 11, [Stance(11, opt_a, StanceType.OPPOSE, "太趕", anonymous=False)])
     thread = SimpleNamespace(send=AsyncMock())
-    bot = SimpleNamespace(get_channel=lambda cid: thread if cid == 500 else None, fetch_channel=AsyncMock())
+    channel = SimpleNamespace(send=AsyncMock())         # 發起決定的頻道（decision.channel_id == 2）
+    by_id = {500: thread, decision.channel_id: channel}
+    bot = SimpleNamespace(get_channel=by_id.get, fetch_channel=AsyncMock())
     embed = discord.Embed(title="揭曉")
     build = MagicMock(return_value=embed)
     flow = AsyncMock()
     monkeypatch.setattr(decide_cog.reveal_ui, "build_reveal_embed", build)
     monkeypatch.setattr(summarizer, "run_summary_flow", flow)
-    return SimpleNamespace(decision=decision, cog=DecideCog(bot), bot=bot, thread=thread, embed=embed,
+    return SimpleNamespace(decision=decision, cog=DecideCog(bot), bot=bot, thread=thread, channel=channel, embed=embed,
                            build=build, flow=flow)
 
 
@@ -173,10 +168,9 @@ async def test_reveal_posts_embed_to_thread_then_runs_ai_flow(revealable):
     assert (await decisions.get_decision(r.decision.id)).status == "revealed"
     r.thread.send.assert_awaited_once()
     assert r.thread.send.call_args.kwargs["embed"] is r.embed
-    shown_decision, rows, names = r.build.call_args.args
+    shown_decision, rows = r.build.call_args.args       # 揭曉結果只有人數，不傳名字
     assert shown_decision.status == "revealed" and len(rows) == 2
-    assert names == {11: "user11"}                      # 匿名的 10 不會被查名字
-    interaction.guild.fetch_member.assert_awaited_once_with(11)
+    interaction.guild.fetch_member.assert_not_awaited()  # 揭曉時不查任何人的名字
     r.flow.assert_awaited_once()
     assert r.flow.call_args.args[0] is r.bot
 
@@ -220,13 +214,25 @@ async def test_failed_reveal_message_restores_open_status(revealable):
     r.flow.assert_not_awaited()
 
 
-async def test_reveal_without_thread_posts_in_current_channel(revealable):
+async def test_reveal_message_has_record_button(revealable):
+    r = revealable
+    await run_reveal(r)
+
+    view = r.thread.send.call_args.kwargs["view"]
+    assert view.timeout is None                          # bot 重啟後按鈕仍可用
+    [button] = view.children
+    assert button.label == "看表決紀錄"
+    assert button.custom_id == f"record:{r.decision.id}"
+
+
+async def test_reveal_without_thread_posts_in_decision_channel(revealable):
     r = revealable
     await decisions.set_message(r.decision.id, None, 600)   # /decide 開串失敗的備援情況
     interaction = await run_reveal(r)
 
-    interaction.channel.send.assert_awaited_once()
+    r.channel.send.assert_awaited_once()
     r.thread.send.assert_not_awaited()
+    interaction.channel.send.assert_not_awaited()
 
 
 async def test_failed_defer_leaves_decision_open(revealable):
@@ -243,13 +249,75 @@ async def test_failed_defer_leaves_decision_open(revealable):
 
 
 async def test_non_http_error_before_sending_restores_open_status(revealable):
-    # review #2：查名字等步驟丟出非 HTTPException 的錯誤，也要退回 open 並提示提議者
+    # review #2：讀資料等步驟丟出非 HTTPException 的錯誤，也要退回 open 並提示提議者
     r = revealable
-    interaction = fake_interaction(PROPOSER)
-    interaction.guild.fetch_member.side_effect = RuntimeError("boom")
-    await run_reveal(r, interaction=interaction)
+    r.build.side_effect = RuntimeError("boom")
+    interaction = await run_reveal(r)
 
     assert (await decisions.get_decision(r.decision.id)).status == "open"
     assert "狀態已還原" in interaction.followup.send.call_args.args[0]
     r.thread.send.assert_not_awaited()
     r.flow.assert_not_awaited()
+
+
+# ---------- reveal_decision（不經過 interaction，給之後的自動揭曉用） ----------
+
+async def test_reveal_decision_returns_stances_and_marks_revealed(revealable):
+    r = revealable
+    decision = await decisions.get_decision(r.decision.id)   # 重新讀取才有 thread_id
+    rows = await reveal_decision(r.bot, decision)
+
+    assert len(rows) == 2
+    assert decision.status == "revealed"
+    assert (await decisions.get_decision(r.decision.id)).status == "revealed"
+    r.thread.send.assert_awaited_once()
+    r.flow.assert_not_awaited()                          # AI 整理由呼叫端決定要不要跑
+
+
+async def test_reveal_decision_restores_open_and_reraises_on_failure(revealable):
+    r = revealable
+    r.thread.send.side_effect = discord.HTTPException(MagicMock(status=500, reason="boom"), "boom")
+    decision = await decisions.get_decision(r.decision.id)
+    with pytest.raises(discord.HTTPException):
+        await reveal_decision(r.bot, decision)
+
+    assert decision.status == "open"
+    assert (await decisions.get_decision(r.decision.id)).status == "open"
+
+
+async def test_reveal_decision_without_any_channel_restores_open(revealable):
+    r = revealable
+    r.bot.get_channel = lambda cid: None
+    r.bot.fetch_channel.side_effect = discord.NotFound(MagicMock(status=404, reason="Not Found"), "gone")
+    with pytest.raises(LookupError):
+        await reveal_decision(r.bot, r.decision)
+
+    assert (await decisions.get_decision(r.decision.id)).status == "open"
+
+
+# ---------- on_interaction 依 custom_id 前綴分派 ----------
+
+@pytest.mark.parametrize("custom_id, target", [("stance:5", "handle_stance_click"),
+                                               ("record:5", "handle_record_click")])
+async def test_on_interaction_dispatches_by_prefix(monkeypatch, custom_id, target):
+    handlers = {name: AsyncMock() for name in ("handle_stance_click", "handle_record_click")}
+    for name, mock in handlers.items():
+        monkeypatch.setattr(decide_cog, name, mock)
+    interaction = SimpleNamespace(type=discord.InteractionType.component, data={"custom_id": custom_id})
+    await DecideCog(SimpleNamespace()).on_interaction(interaction)
+
+    handlers[target].assert_awaited_once_with(interaction, 5)
+    for name, mock in handlers.items():
+        if name != target:
+            mock.assert_not_awaited()
+
+
+async def test_on_interaction_ignores_form_components(monkeypatch):
+    handlers = {name: AsyncMock() for name in ("handle_stance_click", "handle_record_click")}
+    for name, mock in handlers.items():
+        monkeypatch.setattr(decide_cog, name, mock)
+    interaction = SimpleNamespace(type=discord.InteractionType.component, data={"custom_id": "sform:5:submit"})
+    await DecideCog(SimpleNamespace()).on_interaction(interaction)
+
+    for mock in handlers.values():
+        mock.assert_not_awaited()

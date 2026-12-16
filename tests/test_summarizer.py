@@ -117,7 +117,7 @@ async def test_summarize_wraps_anthropic_api_errors(monkeypatch):
         "not json",
         '{"point": "not an array"}',
         '["", "另一點"]',
-        '["一", "二", "三", "四"]',
+        '["一", 2]',
     ],
 )
 async def test_summarize_rejects_invalid_model_responses(monkeypatch, response_text):
@@ -134,3 +134,20 @@ async def test_summarize_rejects_invalid_model_responses(monkeypatch, response_t
         )
 
     assert client.closed
+
+
+@pytest.mark.asyncio
+async def test_summarize_accepts_more_than_three_points(monkeypatch):
+    client = FakeClient('["時程", "資安", "費用", "維護"]')
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setenv("ANTHROPIC_MODEL", "test-model")
+    monkeypatch.setattr(summarizer, "AsyncAnthropic", lambda api_key: client)
+
+    concerns = [
+        Concern(option_label="A", stance=StanceType.OPPOSE, reason=reason)
+        for reason in ["時程太趕", "資安風險", "沒有預算", "沒人能維護"]
+    ]
+
+    points = await summarizer.summarize("問題", [], concerns)
+
+    assert points == ["時程", "資安", "費用", "維護"]

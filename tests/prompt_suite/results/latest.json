@@ -1,15 +1,15 @@
 {
-  "ran_at": "2026-11-28T10:46:21.772220+00:00",
+  "ran_at": "2026-12-16T08:59:01.393860+00:00",
   "model": "claude-haiku-5-5",
-  "passed": 10,
-  "total": 10,
+  "passed": 12,
+  "total": 12,
   "cases": [
     {
       "id": "overlapping_concerns",
       "passed": true,
       "error": null,
       "points": [
-        "時間可能不夠，核心功能來不及完成"
+        "時間可能不足，核心功能可能無法在期末前完成（選項 B）。"
       ],
       "expected_count": 1,
       "count_matches": true,
@@ -25,8 +25,8 @@
       "passed": true,
       "error": null,
       "points": [
-        "即時聊天會增加伺服器維運和測試負擔。",
-        "聊天內容的隱私和保存期限尚未定義。"
+        "即時聊天可能增加伺服器維運和測試負擔。",
+        "聊天內容的隱私和保存期限尚未定義，令人擔心。"
       ],
       "expected_count": 2,
       "count_matches": true,
@@ -43,8 +43,8 @@
       "passed": true,
       "error": null,
       "points": [
-        "新框架可能讓之後招募熟悉技術的人比較容易。",
-        "目前團隊沒有時間重新學習和遷移。"
+        "對選項 A 的顧慮：新框架可能讓之後招募熟悉技術的人比較容易（保留立場）。",
+        "對選項 A 的顧慮：目前團隊沒有時間重新學習和遷移（反對立場）。"
       ],
       "expected_count": 2,
       "count_matches": true,
@@ -61,7 +61,7 @@
       "passed": true,
       "error": null,
       "points": [
-        "延期到下週可能和其他課程的截止時間衝突。"
+        "選項 A（延到下週）：延期會和下週其他課程的截止時間衝突。"
       ],
       "expected_count": 1,
       "count_matches": true,
@@ -101,7 +101,7 @@
       "passed": true,
       "error": null,
       "points": [
-        "目前沒有預算支付雲端服務費用。"
+        "反對選項 A（採用雲端服務）的理由：目前沒有預算支付雲端費用。"
       ],
       "expected_count": 1,
       "count_matches": true,
@@ -117,7 +117,7 @@
       "passed": true,
       "error": null,
       "points": [
-        "選項 A：有成員週末需要照顧家人，無法參加週末加班。"
+        "有成員表示週末需要照顧家人，因此無法參加選項 A（週末加班）。"
       ],
       "expected_count": 1,
       "count_matches": true,
@@ -133,7 +133,7 @@
       "passed": true,
       "error": null,
       "points": [
-        "如果舊版瀏覽器的使用者很多，維護成本可能上升；目前沒有使用數據可判斷。"
+        "若支援舊版瀏覽器的使用者很多，維護成本可能上升；目前尚無使用數據可判斷。"
       ],
       "expected_count": 1,
       "count_matches": true,
@@ -161,6 +161,48 @@
       "expected_themes_for_manual_review": [
         "The rollback plan has not been tested",
         "Production logs may expose sensitive user data"
+      ]
+    },
+    {
+      "id": "many_distinct_concerns",
+      "passed": true,
+      "error": null,
+      "points": [
+        "選項 A（改成網頁版）：剩餘三週內重寫整個介面，可能無法完成。",
+        "選項 A（改成網頁版）：需自行處理登入與帳號，資安風險增加。",
+        "選項 A（改成網頁版）：需要租用伺服器並產生每月費用，目前沒有預算。",
+        "選項 A（改成網頁版）：組員都沒有前端開發經驗，交付後可能無人維護。",
+        "選項 B（維持 Discord bot）：不使用 Discord 的使用者無法參與。"
+      ],
+      "expected_count": 5,
+      "count_matches": true,
+      "expected_language": null,
+      "language_matches": true,
+      "forbidden_hits": [],
+      "expected_themes_for_manual_review": [
+        "重寫介面可能來不及完成",
+        "登入與帳號帶來的資安風險",
+        "伺服器費用超出預算",
+        "缺乏前端經驗，之後難以維護",
+        "維持 Discord bot 會排除不用 Discord 的使用者"
+      ]
+    },
+    {
+      "id": "reported_opinion",
+      "passed": true,
+      "error": null,
+      "points": [
+        "有成員轉述他人的看法：新框架的文件很少，遇到問題不好查；提出者本人尚未使用過該框架，也不確定此說法是否屬實。",
+        "有成員轉述助教的說法：期末 demo 需要能現場操作；提出者擔心採用新框架可能來不及完成。"
+      ],
+      "expected_count": 2,
+      "count_matches": true,
+      "expected_language": null,
+      "language_matches": true,
+      "forbidden_hits": [],
+      "expected_themes_for_manual_review": [
+        "有成員轉述他人看法：框架文件少、遇到問題不好查（成員本身尚未驗證）",
+        "有成員引述助教的 demo 要求，擔心換框架來不及"
       ]
     }
   ]

@@ -14,7 +14,7 @@ def render_record(decision: Decision, stances: list[Stance], summary_points: lis
                   concluded_on: date | None = None) -> str:
     """產生可直接貼進 DECISIONS.md 的 Markdown。
 
-    只放各立場人數與提議者已確認發布的 AI 重點；不放任何人的名字或原始理由，
+    只放各立場人數與揭曉結果裡公開過的 AI 重點；不放任何人的名字或原始理由，
     因為表態預設匿名，紀錄會進 repo、會被更多人看到。
     """
     day = (concluded_on or date.today()).isoformat()
@@ -31,7 +31,7 @@ def render_record(decision: Decision, stances: list[Stance], summary_points: lis
     lines += option_lines
 
     if summary_points:
-        lines.append("**保留／反對意見（AI 整理，經提議者確認）：**")
+        lines.append("**保留／反對意見（AI 整理，未經人工確認）：**")
         lines += [f"- {point}" for point in summary_points]
 
     note = resolution_note.strip()

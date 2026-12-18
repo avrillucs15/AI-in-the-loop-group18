@@ -3,12 +3,9 @@ import logging
 import os
 from pathlib import Path
 
-import discord
 from anthropic import APIError, AsyncAnthropic
 from dotenv import load_dotenv
 
-from teamsync.ai.confirm_view import ConfirmSummaryView
-from teamsync.db.summaries import save_summary
 from teamsync.models import Concern, Decision, Option, Stance, StanceType
 
 SYSTEM_PROMPT_PATH = Path(__file__).with_name("system_prompt.md")
@@ -83,11 +80,10 @@ async def summarize(question: str, options: list[Option], concerns: list[Concern
     return [point.strip() for point in points]
 
 
-async def run_summary_flow(
-    bot: discord.Client, decision: Decision, stances: list[Stance]
-) -> None:
+def concerns_from_stances(decision: Decision, stances: list[Stance]) -> list[Concern]:
+    """只取有寫理由的保留／反對意見；送給 AI 的只有選項代號、立場與理由，不含使用者 ID 或名字。"""
     labels = {option.id: option.label for option in decision.options}
-    concerns = [
+    return [
         Concern(
             option_label=labels[stance.option_id],
             stance=stance.stance,
@@ -99,114 +95,24 @@ async def run_summary_flow(
         and stance.reason.strip()
         and stance.option_id in labels
     ]
-    if not concerns:
-        return
 
+
+async def summarize_stances(decision: Decision, stances: list[Stance]) -> list[str] | None:
+    """揭曉時呼叫：回傳要放進揭曉結果的 AI 重點。
+
+    [] = 沒有實質顧慮：沒有保留／反對理由（不呼叫 API），或 AI 依 system prompt 判斷理由都不具體（回傳空陣列）；
+    None = AI 呼叫失敗；其他 = 重點清單。
+    不會拋出 SummarizerError；存檔由呼叫端在揭曉訊息發出後處理。
+    """
+    concerns = concerns_from_stances(decision, stances)
+    if not concerns:
+        return []
     try:
         points = await summarize(decision.question, decision.options, concerns)
     except SummarizerError:
-        await save_summary(decision.id, [], "failed")
         logger.exception("Could not generate summary for decision %s.", decision.id)
-        await _notify_proposer(
-            bot, decision.proposer_id, "摘要產生失敗，原始揭曉內容不受影響。"
-        )
-        return
-
+        return None
     if not points:
-        await save_summary(decision.id, [], "failed")
-        logger.error("Summary generation returned no points for decision %s.", decision.id)
-        await _notify_proposer(
-            bot, decision.proposer_id, "摘要產生失敗，原始揭曉內容不受影響。"
-        )
-        return
-
-    try:
-        proposer = await _fetch_user(bot, decision.proposer_id)
-        view = ConfirmSummaryView(decision.proposer_id)
-        confirmation = await proposer.send(
-            _format_draft(decision, points),
-            view=view,
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
-        view.message = confirmation
-    except discord.HTTPException:
-        await save_summary(decision.id, points, "failed")
-        logger.exception(
-            "Could not send summary confirmation DM for decision %s.", decision.id
-        )
-        return
-
-    timed_out = await view.wait()
-    if timed_out or view.approved is False:
-        await save_summary(decision.id, points, "discarded")
-        return
-    if view.approved is not True:
-        await save_summary(decision.id, points, "failed")
-        logger.error("Summary confirmation ended without a decision for %s.", decision.id)
-        return
-
-    destination_id = decision.thread_id or decision.channel_id
-    if destination_id is None:
-        await _fail_publication(bot, decision, points, "No summary publication channel is available.")
-        return
-
-    try:
-        destination = bot.get_channel(destination_id)
-        if destination is None:
-            destination = await bot.fetch_channel(destination_id)
-        if not isinstance(destination, discord.abc.Messageable):
-            await _fail_publication(
-                bot, decision, points, "The summary publication target cannot receive messages."
-            )
-            return
-        await destination.send(
-            _format_publication(decision, points),
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
-    except discord.HTTPException:
-        await _fail_publication(
-            bot, decision, points, "Discord rejected the summary publication request."
-        )
-        return
-
-    await save_summary(decision.id, points, "published")
-
-
-async def _fetch_user(bot: discord.Client, user_id: int) -> discord.User:
-    user = bot.get_user(user_id)
-    if user is None:
-        user = await bot.fetch_user(user_id)
-    return user
-
-
-async def _notify_proposer(bot: discord.Client, proposer_id: int, message: str) -> None:
-    try:
-        proposer = await _fetch_user(bot, proposer_id)
-        await proposer.send(message, allowed_mentions=discord.AllowedMentions.none())
-    except discord.HTTPException:
-        logger.exception("Could not notify proposer %s about the summary failure.", proposer_id)
-
-
-def _format_draft(decision: Decision, points: list[str]) -> str:
-    return (
-        f"**決定 #{decision.id} 摘要草稿**\n"
-        f"{decision.question}\n\n"
-        + "\n".join(f"• {point}" for point in points)
-        + "\n\n請選擇是否發布。"
-    )
-
-
-def _format_publication(decision: Decision, points: list[str]) -> str:
-    return (
-        f"**決定 #{decision.id} 摘要**\n"
-        f"{decision.question}\n\n"
-        + "\n".join(f"• {point}" for point in points)
-    )
-
-
-async def _fail_publication(
-    bot: discord.Client, decision: Decision, points: list[str], reason: str
-) -> None:
-    await save_summary(decision.id, points, "failed")
-    logger.error("%s Decision ID: %s.", reason, decision.id)
-    await _notify_proposer(bot, decision.proposer_id, "摘要已核准，但發布失敗。")
+        # system prompt 規定「若所有留言都沒有實質顧慮，輸出空陣列」，這是正常結果，不是失敗（#17）
+        logger.info("Summary found no substantive concerns for decision %s.", decision.id)
+    return points

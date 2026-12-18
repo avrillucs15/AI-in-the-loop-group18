@@ -27,7 +27,7 @@ The model must return only a JSON array of zero to three non-empty strings. Simi
 
 The AI only summarizes concerns that have already been stated. It must not infer who holds a view, invent reasons, recommend an option, or make the final decision.
 
-The summarizer and summary persistence are implemented. The planned Discord workflow—calling the summarizer after `/reveal`, privately asking the proposer whether to publish, and publishing only after approval—is not yet implemented; `run_summary_flow()` remains a stub. Therefore, the current 10-case result evaluates the summarizer directly, not the end-to-end Discord experience.
+`/reveal` calls `summarize_stances()` and puts the points directly into the public reveal result, labelled 「AI 整理」. There is no proposer confirmation step (removed 2026-12-18, see DECISIONS.md): members check the summary against the original reasons through the 「看表決紀錄」 button, which DMs them the full voting record. If the AI fails or times out (30 seconds), the reveal still happens and shows 「AI 整理暫時無法使用」. The current 10-case result evaluates the summarizer directly, not the end-to-end Discord experience.
 
 ## Evaluation
 

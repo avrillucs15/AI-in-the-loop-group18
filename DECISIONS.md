@@ -107,3 +107,10 @@
 **What:** [mengzeleecs15] is the code steward for the team from now on.
 14:46
 **What:** [avrillucs15] is the code steward for the team from now on.
+
+## 2026-12-18 移除 confirm_view
+- 移除 AI 整理的提議者確認（confirm_view）：AI 整理直接放進揭曉結果。
+- 捨棄：發布前由提議者把關 AI 內容。
+- 原因：原文已可在「表決紀錄」查看，成員能自行對照 AI 整理是否失真。
+- 主導：PuiPui32071
+- 待驗證：使用者測試時，成員是否真的會按「看表決紀錄」對照原文。

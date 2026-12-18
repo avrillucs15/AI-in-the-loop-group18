@@ -2,7 +2,7 @@ import json
 from datetime import datetime, timezone
 
 from teamsync.models import Decision, Option, Stance, StanceType
-from teamsync.ui.reveal import AI_FIELD_NAME, FIELD_VALUE_LIMIT, OVERFLOW_FOOTER, build_record_embed, build_reveal_embed, count_line, NO_CONCERNS, reason_lines, SUMMARY_UNAVAILABLE, tally
+from teamsync.ui.reveal import AI_FIELD_NAME, FIELD_VALUE_LIMIT, build_record_embeds, build_reveal_embed, count_line, EMBED_TOTAL_LIMIT, MAX_FIELDS, NO_CONCERNS, reason_lines, SUMMARY_UNAVAILABLE, tally
 
 S, R, O = StanceType.SUPPORT, StanceType.RESERVED, StanceType.OPPOSE
 ANON_ID, NAMED_ID = 111111111111, 222222222222
@@ -48,14 +48,14 @@ def test_count_line_format():
 
 def test_anonymous_reason_hides_identity():
     names = {NAMED_ID: "小明", ANON_ID: "不該出現的名字"}   # 就算傳了匿名者的名字也不能用
-    text = embed_text(build_record_embed(make_decision(), sample_stances(), names))
+    text = embed_text(build_record_embeds(make_decision(), sample_stances(), names)[0])
     assert "匿名：時間不夠" in text
     assert "不該出現的名字" not in text
     assert str(ANON_ID) not in text           # 沒有 ID，也就沒有 <@ID> mention
 
 
 def test_named_reason_shows_name():
-    text = embed_text(build_record_embed(make_decision(), sample_stances(), {NAMED_ID: "小明"}))
+    text = embed_text(build_record_embeds(make_decision(), sample_stances(), {NAMED_ID: "小明"})[0])
     assert "小明：想放作品集" in text
 
 
@@ -68,7 +68,7 @@ def test_named_without_name_falls_back_to_mention():
 # ---------- 顯示內容 ----------
 
 def test_embed_shows_counts_for_every_option():
-    embed = build_record_embed(make_decision(), sample_stances(), {NAMED_ID: "小明"})
+    embed = build_record_embeds(make_decision(), sample_stances(), {NAMED_ID: "小明"})[0]
     assert embed.title == "決定 #5 表決紀錄：期末要做到什麼程度？"
     assert "共 2 人表態" in embed.description
     assert [f.name for f in embed.fields] == ["A. 過關就好", "B. 可以 demo"]
@@ -88,7 +88,7 @@ def test_reason_order_does_not_depend_on_submit_order():
 
 
 def test_no_stances():
-    embed = build_record_embed(make_decision(), [], {})
+    embed = build_record_embeds(make_decision(), [], {})[0]
     assert embed.description == "還沒有人表態。"
     assert all(f.value == "支持 0｜保留 0｜反對 0" for f in embed.fields)
 
@@ -97,7 +97,7 @@ def test_long_reasons_continue_in_next_field_without_clipping():
     # 5 則 300 字的理由，一欄（1024 字）放不下
     reasons = [f"{i}" + "很長的理由" * 59 + "完" for i in range(5)]
     stances = [Stance(i, 11, O, r, anonymous=True) for i, r in enumerate(reasons)]
-    embed = build_record_embed(make_decision(), stances, {})
+    embed = build_record_embeds(make_decision(), stances, {})[0]
 
     a_fields = [f for f in embed.fields if f.name.startswith("A. 過關就好")]
     assert len(a_fields) > 1
@@ -112,13 +112,14 @@ def test_long_reasons_continue_in_next_field_without_clipping():
     assert embed.footer.text is None
 
 
-def test_too_much_text_for_one_message_is_marked_in_footer():
+def test_too_much_text_splits_into_several_embeds():
     stances = [Stance(i, opt, O, f"{i}" + "很長的理由" * 59, anonymous=True)
                for i in range(20) for opt in (11, 12)]
-    embed = build_record_embed(make_decision(), stances, {})
-    assert len(embed) <= 6000 and len(embed.fields) <= 25
-    assert embed.footer.text == OVERFLOW_FOOTER
-    assert any(f.name == "B. 可以 demo" for f in embed.fields)   # 每個選項至少看得到人數
+    embeds = build_record_embeds(make_decision(), stances, {})
+    assert len(embeds) > 1
+    assert all(len(e) <= EMBED_TOTAL_LIMIT and len(e.fields) <= MAX_FIELDS for e in embeds)
+    joined = "".join(embed_text(e) for e in embeds)
+    assert all(s.reason in joined for s in stances if s.reason)   # 每則理由都在，沒有被省略
 
 
 # ---------- 揭曉結果（公開） ----------

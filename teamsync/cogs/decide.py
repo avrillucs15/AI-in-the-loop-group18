@@ -169,7 +169,7 @@ class DecideCog(commands.Cog):
             rows = await stances.get_stances(decision.id)
             names = await self._display_names(interaction.guild, named_user_ids(rows))
             target = await self._reveal_channel(decision, interaction)
-            await target.send(embed=reveal_ui.build_record_embed(decision, rows, names),
+            await target.send(embed=reveal_ui.build_reveal_embed(decision, rows, names),
                               allowed_mentions=discord.AllowedMentions.none())
         except Exception:
             # 揭曉沒完成（查資料、查名字、找頻道、發訊息任一步出錯）就退回 open，提議者可以再試一次

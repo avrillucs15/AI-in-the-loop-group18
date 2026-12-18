@@ -23,7 +23,6 @@ FIELD_VALUE_LIMIT = 1024
 MAX_FIELDS = 25
 EMBED_TOTAL_LIMIT = 6000      # 標題、說明、所有欄位名稱與內容、footer 加起來
 CONTINUED = "（續）"
-OVERFLOW_FOOTER = "部分理由因 Discord 長度限制未顯示，完整內容仍保存在資料庫。"
 
 # 揭曉結果（公開）用的文字
 AI_FIELD_NAME = "顧慮重點（AI 整理）"
@@ -126,7 +125,7 @@ def build_reveal_embed(decision: Decision, stances: list[Stance],
     return embed
 
 
-def build_record_embed(decision: Decision, stances: list[Stance], names: dict[int, str]) -> discord.Embed:
+def build_record_embeds(decision: Decision, stances: list[Stance], names: dict[int, str]) -> list[discord.Embed]:
     """表決紀錄：點「看表決紀錄」時只給點擊的人看。每個選項一欄，寫出三種立場人數，下面列出保留／反對理由。
 
     理由太多放不進一欄時，接到同一選項的「（續）」欄位，每則理由都完整顯示。
@@ -142,43 +141,21 @@ def build_record_embed(decision: Decision, stances: list[Stance], names: dict[in
     title = clip(f"決定 #{decision.id} 表決紀錄：{decision.question}", TITLE_LIMIT)
     embed = discord.Embed(title=title, description=description)
 
-    per_option = []   # 每個選項：(只有人數的最小欄位, 完整的所有欄位)
+    continued_title = clip(f"決定 #{decision.id} 表決紀錄{CONTINUED}", TITLE_LIMIT)
+
+    fields = []   # 所有選項的所有欄位，依序排好
     for o in decision.options:
         line = count_line(counts[o.id])
-        fields = option_fields(f"{o.label}. {o.text}", line, reason_lines(o.id, stances, names))
-        per_option.append(((fields[0][0], line), fields))
+        fields += option_fields(f"{o.label}. {o.text}", line, reason_lines(o.id, stances, names))
 
-    # ---------- 把欄位放進卡片，並處理 Discord 的長度上限 ----------
-    # Discord 規定一則 embed 最多 25 個欄位、所有文字加起來最多 6000 字；
-    # 只要超過，整則訊息會發送失敗，/reveal 就揭曉不了。
-    #
-    # 正常情況（3 個選項、理由最多 300 字、4–5 人）不會超過，下面的檢查都會通過，
-    # 等於「每個選項的每個欄位都放進卡片」。
-    #
-    # 只有內容太多時才會用到以下處理：
-    #   1. budget 記錄還剩多少字可以用（先扣掉標題、說明，並預留 footer 的位置）
-    #   2. 放每個選項之前，先替後面的選項預留「只有人數」那一欄的空間，
-    #      避免前面的選項把空間用完，後面的選項連人數都看不到
-    #   3. 放不下時：如果是該選項的第一欄，改放只有人數的版本；
-    #      這個選項剩下的「（續）」欄位不放，接著處理下一個選項
-    #   4. 有任何內容沒放進去，就在 footer 註明，提醒完整內容仍在資料庫
-    budget = EMBED_TOTAL_LIMIT - len(title) - len(description) - len(OVERFLOW_FOOTER)
-    overflow = False
-    for i, (minimal, fields) in enumerate(per_option):
-        # 替後面的選項預留「人數那一欄」的空間，確保每個選項至少看得到人數
-        later = [m for m, _ in per_option[i + 1:]]
-        reserve_chars = sum(len(n) + len(v) for n, v in later)
-        for j, (name, value) in enumerate(fields):
-            size = len(name) + len(value)
-            if len(embed.fields) + 1 + len(later) > MAX_FIELDS or size + reserve_chars > budget:
-                overflow = True
-                if j == 0:                        # 連第一欄都放不下：至少放人數
-                    name, value = minimal
-                    embed.add_field(name=name, value=value, inline=False)
-                    budget -= len(name) + len(value)
-                break                             # 這個選項剩下的「續」欄位不放
-            embed.add_field(name=name, value=value, inline=False)
-            budget -= size
-    if overflow:
-        embed.set_footer(text=OVERFLOW_FOOTER)
-    return embed
+    # 一張 embed 最多 25 欄、6000 字；放不下就開下一張，所以內容不會被省略
+    embeds = [discord.Embed(title=title, description=description)]
+    used = len(title) + len(description)
+    for name, value in fields:
+        size = len(name) + len(value)
+        if len(embeds[-1].fields) >= MAX_FIELDS or used + size > EMBED_TOTAL_LIMIT:
+            embeds.append(discord.Embed(title=continued_title))
+            used = len(continued_title)
+        embeds[-1].add_field(name=name, value=value, inline=False)
+        used += size
+    return embeds

@@ -40,7 +40,7 @@ def test_record_includes_published_ai_points_only_when_given():
     without = render_record(make_decision(), make_stances(), [], "採用 B", "x", DAY)
     assert "AI 整理" not in without
     with_points = render_record(make_decision(), make_stances(), ["時間不夠", "沒人會修"], "採用 B", "x", DAY)
-    assert "AI 整理，經提議者確認" in with_points
+    assert "AI 整理，未經人工確認" in with_points
     assert "- 時間不夠" in with_points and "- 沒人會修" in with_points
 
 

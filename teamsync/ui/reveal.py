@@ -34,6 +34,9 @@ def tally(decision: Decision, stances: list[Stance]) -> dict[int, dict[StanceTyp
             counts[s.option_id][s.stance] += 1
     return counts
 
+def count_line(c: dict[StanceType, int]) -> str:
+    """一個選項的人數：「支持 x｜保留 y｜反對 z」。揭曉結果和表決紀錄共用。"""
+    return "｜".join(f"{STANCE_LABELS[t]} {c[t]}" for t in STANCE_ORDER)
 
 def author_name(stance: Stance, names: dict[int, str]) -> str:
     """匿名一律顯示「匿名」，就算 names 裡剛好有這個人的名字也不用。"""
@@ -105,10 +108,9 @@ def build_record_embed(decision: Decision, stances: list[Stance], names: dict[in
 
     per_option = []   # 每個選項：(只有人數的最小欄位, 完整的所有欄位)
     for o in decision.options:
-        c = counts[o.id]
-        count_line = "｜".join(f"{STANCE_LABELS[t]} {c[t]}" for t in STANCE_ORDER)
-        fields = option_fields(f"{o.label}. {o.text}", count_line, reason_lines(o.id, stances, names))
-        per_option.append(((fields[0][0], count_line), fields))
+        line = count_line(counts[o.id])
+        fields = option_fields(f"{o.label}. {o.text}", line, reason_lines(o.id, stances, names))
+        per_option.append(((fields[0][0], line), fields))
 
     # ---------- 把欄位放進卡片，並處理 Discord 的長度上限 ----------
     # Discord 規定一則 embed 最多 25 個欄位、所有文字加起來最多 6000 字；

@@ -2,11 +2,10 @@ import json
 from datetime import datetime, timezone
 
 from teamsync.models import Decision, Option, Stance, StanceType
-from teamsync.ui.reveal import FIELD_VALUE_LIMIT, OVERFLOW_FOOTER, build_record_embed, reason_lines, tally
+from teamsync.ui.reveal import FIELD_VALUE_LIMIT, OVERFLOW_FOOTER, build_record_embed, count_line, reason_lines, tally
 
 S, R, O = StanceType.SUPPORT, StanceType.RESERVED, StanceType.OPPOSE
 ANON_ID, NAMED_ID = 111111111111, 222222222222
-
 
 def make_decision() -> Decision:
     return Decision(id=5, proposer_id=99, question="期末要做到什麼程度？",
@@ -38,6 +37,11 @@ def test_tally_counts_each_stance_per_option():
 def test_tally_starts_from_zero_and_ignores_unknown_option():
     counts = tally(make_decision(), [Stance(1, 999, S)])
     assert counts == {11: {S: 0, R: 0, O: 0}, 12: {S: 0, R: 0, O: 0}}
+
+
+def test_count_line_format():
+    c = {StanceType.SUPPORT: 2, StanceType.RESERVED: 0, StanceType.OPPOSE: 1}
+    assert count_line(c) == "支持 2｜保留 0｜反對 1"
 
 
 # ---------- 匿名／具名（Issue #4） ----------

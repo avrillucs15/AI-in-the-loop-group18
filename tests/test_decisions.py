@@ -173,9 +173,9 @@ async def test_reveal_posts_embed_to_thread_then_runs_ai_flow(revealable):
     assert (await decisions.get_decision(r.decision.id)).status == "revealed"
     r.thread.send.assert_awaited_once()
     assert r.thread.send.call_args.kwargs["embed"] is r.embed
-    shown_decision, rows, names = r.build.call_args.args
+    shown_decision, rows, points = r.build.call_args.args
     assert shown_decision.status == "revealed" and len(rows) == 2
-    assert names == {11: "user11"}                      # 匿名的 10 不會被查名字
+    assert points is None                               # AI 整理由 A 的 PR 接上；這裡不能傳 names
     interaction.guild.fetch_member.assert_awaited_once_with(11)
     r.flow.assert_awaited_once()
     assert r.flow.call_args.args[0] is r.bot

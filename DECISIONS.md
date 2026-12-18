@@ -125,3 +125,7 @@
 15:37
 
 **What:** [stue1202] is the code steward for the team from now on.
+
+15:59
+
+**What:** [PuiPui32071] is the code steward for the team from now on.

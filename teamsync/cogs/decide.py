@@ -130,6 +130,10 @@ async def save_points(decision: Decision, points: list[str] | None) -> None:
         log.exception("決定 #%s 的 AI 整理存檔失敗", decision.id)
 
 
+class AlreadyRevealed(Exception):
+    """決定已經不是 open（提議者與自動揭曉同時揭曉時，搶輸的那一邊）。"""
+
+
 @dataclass
 class RevealResult:
     points: list[str] | None   # 放進揭曉結果的 AI 重點：None = AI 失敗；[] = 沒有實質顧慮
@@ -139,13 +143,17 @@ class RevealResult:
 async def reveal_decision(bot: discord.Client, decision: Decision) -> RevealResult:
     """把決定改成 revealed，並在討論串發揭曉結果（人數 + AI 整理）與「看表決紀錄」按鈕。
 
-    不依賴 interaction，之後期限到自動揭曉也能直接呼叫。
-    改狀態、讀表態、找頻道、發訊息任一步失敗都會退回 open 並把例外往上拋；
+    不依賴 interaction，/reveal 與期限到自動揭曉共用。
+    一開始用 claim_reveal() 原子地把 open 改成 revealed；已經被別人揭曉就丟 AlreadyRevealed
+    （此時狀態不是我們改的，不能退回 open）。
+    之後讀表態、找頻道、發訊息任一步失敗都會退回 open 並把例外往上拋；
     AI 整理失敗不算失敗，揭曉結果會顯示「AI 整理暫時無法使用」。
     回傳 RevealResult：AI 重點，以及有沒有理由送給 AI（給呼叫端決定要怎麼告訴提議者）。
     """
-    # 改狀態要在查資料、發訊息之前：揭曉過程中有人按表態，B 的 is_open() 檢查就會擋下
-    await decisions.set_status(decision.id, decisions.STATUS_REVEALED)
+    # 搶揭曉權要在查資料、發訊息之前：揭曉過程中有人按表態，B 的 is_open() 檢查就會擋下；
+    # 一條 UPDATE ... WHERE status = 'open'，所以 /reveal 與自動揭曉同時進來只有一邊成功
+    if not await decisions.claim_reveal(decision.id):
+        raise AlreadyRevealed(decision.id)
     decision.status = decisions.STATUS_REVEALED
     try:
         rows = await stances.get_stances(decision.id)
@@ -236,38 +244,19 @@ class DecideCog(commands.Cog):
         await self.bot.wait_until_ready()
 
     async def _auto_reveal(self, decision: Decision) -> None:
-        """期限到了自動揭曉。步驟與 /reveal 相同，只是沒有提議者的互動可以回覆，結果只寫 log。"""
+        """期限到了自動揭曉。和 /reveal 走同一個 reveal_decision()，只是沒有提議者的互動可以回覆，結果只寫 log。"""
         if self._auto_failures.get(decision.id, 0) >= MAX_AUTO_REVEAL_ATTEMPTS:
             return
-        # 先搶揭曉權：提議者剛好同時用 /reveal 時，只有一邊會成功，不會揭曉兩次
-        if not await decisions.claim_reveal(decision.id):
-            return
-        decision.status = decisions.STATUS_REVEALED
         try:
-            channel = self.bot.get_channel(decision.channel_id) or await self.bot.fetch_channel(decision.channel_id)
-            rows = await self._reveal(decision, channel.guild, channel)
+            result = await reveal_decision(self.bot, decision)   # 含搶揭曉權、AI 整理、按鈕、存檔
+        except AlreadyRevealed:
+            return    # 提議者剛好同時用 /reveal 揭曉了
         except Exception:
             self._auto_failures[decision.id] = self._auto_failures.get(decision.id, 0) + 1
             log.exception("決定 #%s 期限到自動揭曉失敗（第 %s 次）", decision.id, self._auto_failures[decision.id])
             return
-        log.info("決定 #%s 期限到，已自動揭曉", decision.id)
-        try:
-            await summarizer.run_summary_flow(self.bot, decision, rows)
-        except Exception:
-            log.exception("決定 #%s 的 AI 整理流程失敗", decision.id)
-
-    async def _reveal(self, decision: Decision, guild: discord.Guild, fallback_channel) -> list[Stance]:
-        """揭曉的共用步驟：發揭曉訊息。呼叫前狀態要已經是 revealed；任何一步出錯就退回 open 並把例外丟出去。"""
-        try:
-            rows = await stances.get_stances(decision.id)
-            names = await self._display_names(guild, named_user_ids(rows))
-            target = await self._reveal_channel(decision, fallback_channel)
-            await target.send(embed=reveal_ui.build_reveal_embed(decision, rows, names),
-                              allowed_mentions=discord.AllowedMentions.none())
-        except Exception:
-            await decisions.set_status(decision.id, decisions.STATUS_OPEN)
-            raise
-        return rows
+        log.info("決定 #%s 期限到，已自動揭曉（AI 整理：%s）", decision.id,
+                 "失敗" if result.points is None else "完成")
 
     @app_commands.command(name="decide", description="發起一個需要大家表態的決定（會跳出表單）")
     @app_commands.guild_only()
@@ -291,47 +280,10 @@ class DecideCog(commands.Cog):
         # 先 defer 再改狀態：defer 失敗（例如超過 3 秒）時狀態還沒動，決定不會卡在 revealed
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            rows = await self._reveal(decision, interaction.guild, interaction.channel)
-        except Exception:
-            # 揭曉沒完成（查資料、查名字、找頻道、發訊息任一步出錯）已退回 open，提議者可以再試一次
-            log.exception("決定 #%s 揭曉失敗", decision.id)
-            await interaction.followup.send("揭曉失敗，狀態已還原，請稍後再試。", ephemeral=True)
-            return
-        await interaction.followup.send(f"決定 #{decision.id} 已揭曉，之後不能再表態。", ephemeral=True)
-
-        # AI 整理失敗不影響揭曉（C 會記 failed；這裡再兜底，避免例外冒到指令層）
-        try:
-            await summarizer.run_summary_flow(self.bot, decision, rows)
-        except Exception:
-            log.exception("決定 #%s 的 AI 整理流程失敗", decision.id)
-            await interaction.followup.send("AI 整理沒有完成，揭曉結果不受影響。", ephemeral=True)
-
-    async def _display_names(self, guild: discord.Guild, user_ids: list[int]) -> dict[int, str]:
-        # bot 沒開 members intent，快取裡通常沒有成員，查不到就用 API 抓；離開伺服器的人退回 mention
-        names = {}
-        for uid in user_ids:
-            member = guild.get_member(uid)
-            if member is None:
-                try:
-                    member = await guild.fetch_member(uid)
-                except discord.HTTPException:
-                    member = None
-            names[uid] = member.display_name if member else f"<@{uid}>"
-        return names
-
-    async def _reveal_channel(self, decision: Decision, fallback_channel):
-        # 揭曉發在該決定的討論串；沒有討論串（開串失敗的備援情況）就發在備援頻道（/reveal 是執行指令的頻道）
-        if decision.thread_id:
-            channel = self.bot.get_channel(decision.thread_id)
-            if channel is None:
-                try:
-                    channel = await self.bot.fetch_channel(decision.thread_id)
-                except discord.HTTPException:
-                    channel = None
-            if channel is not None:
-                return channel
-        return fallback_channel
             result = await reveal_decision(self.bot, decision)
+        except AlreadyRevealed:
+            await interaction.followup.send("這個決定已經揭曉過了。", ephemeral=True)
+            return
         except Exception:
             # reveal_decision 已經退回 open，提議者可以再試一次
             log.exception("決定 #%s 揭曉失敗", decision.id)

@@ -338,41 +338,35 @@ async def test_non_http_error_before_sending_restores_open_status(revealable):
     assert (await decisions.get_decision(r.decision.id)).status == "open"
     assert "狀態已還原" in interaction.followup.send.call_args.args[0]
     r.thread.send.assert_not_awaited()
-    r.flow.assert_not_awaited()
 
 
-# ---------- 期限到自動揭曉 ----------
+# ---------- 期限到自動揭曉（和 /reveal 共用 reveal_decision） ----------
 
 @pytest.fixture
 async def expired(revealable):
-    """revealable 的決定，期限已過；頻道有 guild，供自動揭曉查名字。"""
+    """revealable 的決定，期限已過。"""
     r = revealable
     past = datetime.now(timezone.utc) - timedelta(minutes=1)
     async with connect() as db:
         await db.execute("UPDATE decisions SET deadline = ? WHERE id = ?", (past.isoformat(), r.decision.id))
         await db.commit()
     r.decision = await decisions.get_decision(r.decision.id)
-    guild = SimpleNamespace(get_member=lambda uid: None,
-                            fetch_member=AsyncMock(side_effect=lambda uid: SimpleNamespace(display_name=f"user{uid}")))
-    channel = SimpleNamespace(guild=guild, send=AsyncMock())
-    r.thread.guild = guild
-    r.parent = channel
-    r.bot.get_channel = lambda cid: {500: r.thread, 2: channel}.get(cid)
     return r
 
 
-async def test_check_deadlines_reveals_expired_decision_and_runs_ai_flow(expired):
+async def test_check_deadlines_reveals_expired_decision_with_ai_points_and_record_button(expired):
     r = expired
     await r.cog.check_deadlines.coro(r.cog)
 
     assert (await decisions.get_decision(r.decision.id)).status == "revealed"
     r.thread.send.assert_awaited_once()
     assert r.thread.send.call_args.kwargs["embed"] is r.embed
-    shown_decision, rows, names = r.build.call_args.args
+    assert r.thread.send.call_args.kwargs["view"] is not None          # 「看表決紀錄」按鈕
+    shown_decision, rows, points = r.build.call_args.args              # 第三個參數是 AI 重點，不是名字
     assert shown_decision.status == "revealed" and len(rows) == 2
-    assert names == {11: "user11"}
+    assert points == ["時程可能太趕"]
     r.flow.assert_awaited_once()
-    assert r.flow.call_args.args[0] is r.bot
+    assert await summaries.get_published_points(r.decision.id) == ["時程可能太趕"]
 
 
 async def test_check_deadlines_ignores_decision_before_deadline(revealable):
@@ -394,13 +388,14 @@ async def test_check_deadlines_does_not_reveal_twice(expired):
 
 
 async def test_auto_reveal_skips_decision_already_revealed_by_proposer(expired):
-    # 提議者用 /reveal 先搶到狀態：自動揭曉拿到的是舊的 open 資料，也不能再揭曉一次
+    # 提議者用 /reveal 先搶到狀態：自動揭曉拿到的是舊的 open 資料，claim 搶不到，也不能再揭曉一次
     r = expired
     await decisions.set_status(r.decision.id, decisions.STATUS_REVEALED)
     await r.cog._auto_reveal(r.decision)
 
     r.thread.send.assert_not_awaited()
     r.flow.assert_not_awaited()
+    assert (await decisions.get_decision(r.decision.id)).status == "revealed"   # 沒有被誤退回 open
 
 
 async def test_auto_reveal_failure_restores_open_and_stops_after_max_attempts(expired):
@@ -411,7 +406,7 @@ async def test_auto_reveal_failure_restores_open_and_stops_after_max_attempts(ex
 
     assert (await decisions.get_decision(r.decision.id)).status == "open"
     assert r.thread.send.await_count == decide_cog.MAX_AUTO_REVEAL_ATTEMPTS
-    r.flow.assert_not_awaited()
+    assert await summaries.get_published_points(r.decision.id) == []    # 沒揭曉成功就不存 AI 重點
 
 
 async def test_auto_reveal_ai_failure_does_not_undo_reveal(expired):
@@ -421,16 +416,17 @@ async def test_auto_reveal_ai_failure_does_not_undo_reveal(expired):
 
     assert (await decisions.get_decision(r.decision.id)).status == "revealed"
     r.thread.send.assert_awaited_once()
+    assert r.build.call_args.args[2] is None            # 揭曉結果顯示「AI 整理暫時無法使用」
 
 
 async def test_auto_reveal_without_thread_posts_in_parent_channel(expired):
     r = expired
     await decisions.set_message(r.decision.id, None, 600)   # 開串失敗的備援情況
+    r.decision = await decisions.get_decision(r.decision.id)
     await r.cog.check_deadlines.coro(r.cog)
 
-    r.parent.send.assert_awaited_once()
+    r.channel.send.assert_awaited_once()
     r.thread.send.assert_not_awaited()
-    assert await summaries.get_published_points(r.decision.id) == []
 
 
 # ---------- reveal_decision（不經過 interaction，給之後的自動揭曉用） ----------
@@ -446,6 +442,17 @@ async def test_reveal_decision_returns_stances_and_marks_revealed(revealable):
     assert (await decisions.get_decision(r.decision.id)).status == "revealed"
     r.thread.send.assert_awaited_once()
     assert await summaries.get_published_points(r.decision.id) == ["時程可能太趕"]
+
+
+async def test_reveal_decision_raises_already_revealed_without_touching_status(revealable):
+    r = revealable
+    await decisions.set_status(r.decision.id, decisions.STATUS_REVEALED)   # 別人（/reveal 或自動揭曉）先揭曉了
+    with pytest.raises(decide_cog.AlreadyRevealed):
+        await reveal_decision(r.bot, r.decision)
+
+    assert (await decisions.get_decision(r.decision.id)).status == "revealed"   # 不是我們改的，不能退回 open
+    r.thread.send.assert_not_awaited()
+    r.flow.assert_not_awaited()
 
 
 async def test_reveal_decision_restores_open_and_reraises_on_failure(revealable):

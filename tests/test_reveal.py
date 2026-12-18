@@ -2,7 +2,7 @@ import json
 from datetime import datetime, timezone
 
 from teamsync.models import Decision, Option, Stance, StanceType
-from teamsync.ui.reveal import FIELD_VALUE_LIMIT, OVERFLOW_FOOTER, build_record_embed, count_line, reason_lines, tally
+from teamsync.ui.reveal import AI_FIELD_NAME, FIELD_VALUE_LIMIT, OVERFLOW_FOOTER, build_record_embed, build_reveal_embed, count_line, NO_CONCERNS, reason_lines, SUMMARY_UNAVAILABLE, tally
 
 S, R, O = StanceType.SUPPORT, StanceType.RESERVED, StanceType.OPPOSE
 ANON_ID, NAMED_ID = 111111111111, 222222222222
@@ -119,3 +119,40 @@ def test_too_much_text_for_one_message_is_marked_in_footer():
     assert len(embed) <= 6000 and len(embed.fields) <= 25
     assert embed.footer.text == OVERFLOW_FOOTER
     assert any(f.name == "B. 可以 demo" for f in embed.fields)   # 每個選項至少看得到人數
+
+
+# ---------- 揭曉結果（公開） ----------
+
+def test_reveal_shows_counts_but_no_reasons_or_names():
+    d, stances = make_decision(), sample_stances()
+    text = embed_text(build_reveal_embed(d, stances, ["顧慮一"]))
+    counts = tally(d, stances)
+    for o in d.options:
+        assert count_line(counts[o.id]) in text          # 每個選項都有人數
+    assert "時間不夠" not in text and "想放作品集" not in text   # 沒有理由原文
+    assert str(NAMED_ID) not in text and str(ANON_ID) not in text   # 沒有任何人的 ID
+
+
+def test_reveal_summary_states():
+    d, stances = make_decision(), sample_stances()
+    assert SUMMARY_UNAVAILABLE in embed_text(build_reveal_embed(d, stances, None))
+    assert NO_CONCERNS in embed_text(build_reveal_embed(d, stances, []))
+    embed = build_reveal_embed(d, stances, ["顧慮一", "顧慮二"])
+    ai = [f for f in embed.fields if f.name == AI_FIELD_NAME]
+    assert len(ai) == 1 and ai[0].value == "・顧慮一\n・顧慮二"
+    assert "AI 整理" in AI_FIELD_NAME                     # 規格要求要標示 AI 整理
+
+
+def test_reveal_no_stances():
+    embed = build_reveal_embed(make_decision(), [], [])
+    assert embed.description == "還沒有人表態。"
+
+
+def test_reveal_long_summary_continues_without_clipping():
+    points = [f"{i}" + "顧" * 299 for i in range(5)]      # 5 點各 300 字，一欄放不下
+    embed = build_reveal_embed(make_decision(), sample_stances(), points)
+    ai = [f for f in embed.fields if f.name.startswith(AI_FIELD_NAME)]
+    assert len(ai) > 1                                    # 有「（續）」欄
+    assert all(len(f.value) <= FIELD_VALUE_LIMIT for f in ai)
+    joined = "\n".join(f.value for f in ai)
+    assert all(f"・{p}" in joined for p in points)        # 每一點都完整出現

@@ -25,6 +25,12 @@ EMBED_TOTAL_LIMIT = 6000      # 標題、說明、所有欄位名稱與內容、
 CONTINUED = "（續）"
 OVERFLOW_FOOTER = "部分理由因 Discord 長度限制未顯示，完整內容仍保存在資料庫。"
 
+# 揭曉結果（公開）用的文字
+AI_FIELD_NAME = "顧慮重點（AI 整理）"
+RECORD_HINT = "完整意見原文請按下方「看表決紀錄」。"
+SUMMARY_UNAVAILABLE = "AI 整理暫時無法使用，請按「看表決紀錄」查看意見原文。"
+NO_CONCERNS = "沒有需要整理的保留或反對意見。"
+
 
 def tally(decision: Decision, stances: list[Stance]) -> dict[int, dict[StanceType, int]]:
     """{選項 id: {立場: 人數}}；每個選項的三種立場都從 0 開始，沒人選的也會出現。"""
@@ -88,6 +94,36 @@ def option_fields(option_name: str, count_line: str, lines: list[str]) -> list[t
     first = clip(option_name, FIELD_NAME_LIMIT)
     continued = clip(option_name, FIELD_NAME_LIMIT - len(CONTINUED)) + CONTINUED
     return [(first if i == 0 else continued, chunk) for i, chunk in enumerate(chunks)]
+
+
+def build_reveal_embed(decision: Decision, stances: list[Stance],
+                       summary_points: list[str] | None) -> discord.Embed:
+    """揭曉結果（公開）：每個選項的三種立場人數，加上 AI 整理的顧慮重點。
+
+    不放理由原文，也不放任何人的名字（所以不需要 names 參數）；原文在表決紀錄。
+    summary_points：None = AI 失敗或還沒整理好；[] = 沒有保留／反對意見；其他 = 重點清單。
+    """
+    counts = tally(decision, stances)
+    responders = len({s.user_id for s in stances})
+    if responders:
+        description = f"共 {responders} 人表態。{RECORD_HINT}"
+    else:
+        description = "還沒有人表態。"
+    title = clip(f"決定 #{decision.id} 揭曉：{decision.question}", TITLE_LIMIT)
+    embed = discord.Embed(title=title, description=description)
+    for o in decision.options:
+        embed.add_field(name=clip(f"{o.label}. {o.text}", FIELD_NAME_LIMIT),
+                        value=count_line(counts[o.id]), inline=False)
+    if summary_points is None:
+        chunks = [SUMMARY_UNAVAILABLE]
+    elif not summary_points:
+        chunks = [NO_CONCERNS]
+    else:
+        chunks = pack_lines([f"・{p}" for p in summary_points])
+    for i, chunk in enumerate(chunks):
+        name = AI_FIELD_NAME if i == 0 else AI_FIELD_NAME + CONTINUED
+        embed.add_field(name=name, value=chunk, inline=False)
+    return embed
 
 
 def build_record_embed(decision: Decision, stances: list[Stance], names: dict[int, str]) -> discord.Embed:

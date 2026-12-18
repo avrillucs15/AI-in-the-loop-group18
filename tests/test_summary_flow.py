@@ -73,14 +73,15 @@ async def test_summarize_stances_returns_none_on_generation_failure(monkeypatch)
     assert points is None
 
 
-async def test_summarize_stances_treats_empty_model_output_as_failure(monkeypatch):
+async def test_summarize_stances_keeps_empty_model_output_as_no_concerns(monkeypatch):
+    # system prompt 規定沒有實質顧慮時輸出空陣列，這是正常結果，不是失敗（#17）
     async def empty_summarize(*args):
         return []
 
     monkeypatch.setattr(summarizer, "summarize", empty_summarize)
 
     points = await summarizer.summarize_stances(
-        make_decision(), [Stance(1, 11, StanceType.OPPOSE, "需要更多人力")]
+        make_decision(), [Stance(1, 11, StanceType.OPPOSE, "我還在想")]
     )
 
-    assert points is None
+    assert points == []

@@ -100,7 +100,8 @@ def concerns_from_stances(decision: Decision, stances: list[Stance]) -> list[Con
 async def summarize_stances(decision: Decision, stances: list[Stance]) -> list[str] | None:
     """揭曉時呼叫：回傳要放進揭曉結果的 AI 重點。
 
-    [] = 沒有保留／反對意見（不呼叫 API）；None = AI 失敗或沒有整理出重點；其他 = 重點清單。
+    [] = 沒有實質顧慮：沒有保留／反對理由（不呼叫 API），或 AI 依 system prompt 判斷理由都不具體（回傳空陣列）；
+    None = AI 呼叫失敗；其他 = 重點清單。
     不會拋出 SummarizerError；存檔由呼叫端在揭曉訊息發出後處理。
     """
     concerns = concerns_from_stances(decision, stances)
@@ -112,6 +113,6 @@ async def summarize_stances(decision: Decision, stances: list[Stance]) -> list[s
         logger.exception("Could not generate summary for decision %s.", decision.id)
         return None
     if not points:
-        logger.error("Summary generation returned no points for decision %s.", decision.id)
-        return None
+        # system prompt 規定「若所有留言都沒有實質顧慮，輸出空陣列」，這是正常結果，不是失敗（#17）
+        logger.info("Summary found no substantive concerns for decision %s.", decision.id)
     return points

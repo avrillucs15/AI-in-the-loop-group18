@@ -243,7 +243,23 @@ async def test_no_concerns_skips_ai_and_shows_empty_points(revealable):
     r.flow.assert_not_awaited()
     assert r.build.call_args.args[2] == []
     assert await failed_summary_count(r.decision.id) == 0
-    assert "AI 整理沒有完成" not in interaction.followup.send.call_args.args[0]
+    done = interaction.followup.send.call_args.args[0]
+    assert "AI 整理沒有完成" not in done and "沒有具體顧慮" not in done
+
+
+async def test_ai_finding_no_concerns_is_not_a_failure(revealable):
+    # #17：有保留／反對理由，但 AI 依 prompt 判斷沒有實質顧慮而回傳 []，不能當成失敗
+    r = revealable
+    r.flow.return_value = []
+    interaction = await run_reveal(r)
+
+    r.flow.assert_awaited_once()
+    assert r.build.call_args.args[2] == []               # 卡片顯示「沒有需要整理的保留或反對意見」
+    assert await failed_summary_count(r.decision.id) == 0
+    assert await summaries.get_published_points(r.decision.id) == []   # 不發布空摘要
+    done = interaction.followup.send.call_args.args[0]
+    assert "AI 整理沒有完成" not in done
+    assert "沒有具體顧慮" in done                         # 讓提議者知道是 AI 的判斷，不是沒人表態
 
 
 async def test_failed_reveal_message_restores_open_status(revealable):
@@ -308,9 +324,10 @@ async def test_non_http_error_before_sending_restores_open_status(revealable):
 async def test_reveal_decision_returns_stances_and_marks_revealed(revealable):
     r = revealable
     decision = await decisions.get_decision(r.decision.id)   # 重新讀取才有 thread_id
-    points = await reveal_decision(r.bot, decision)
+    result = await reveal_decision(r.bot, decision)
 
-    assert points == ["時程可能太趕"]
+    assert result.points == ["時程可能太趕"]
+    assert result.had_concerns
     assert decision.status == "revealed"
     assert (await decisions.get_decision(r.decision.id)).status == "revealed"
     r.thread.send.assert_awaited_once()

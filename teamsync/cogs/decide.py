@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 import discord
@@ -116,7 +117,7 @@ async def summary_points(decision: Decision, rows: list[Stance]) -> list[str] | 
 
 async def save_points(decision: Decision, points: list[str] | None) -> None:
     """揭曉訊息發出後才存，/conclude 會用 get_published_points() 讀回；存檔失敗只記 log，揭曉照樣成立。"""
-    if points == []:          # 沒有保留／反對意見，沒有東西要存
+    if points == []:          # 沒有實質顧慮，不發布空摘要（#17）
         return
     try:
         if points is None:
@@ -127,13 +128,19 @@ async def save_points(decision: Decision, points: list[str] | None) -> None:
         log.exception("決定 #%s 的 AI 整理存檔失敗", decision.id)
 
 
-async def reveal_decision(bot: discord.Client, decision: Decision) -> list[str] | None:
+@dataclass
+class RevealResult:
+    points: list[str] | None   # 放進揭曉結果的 AI 重點：None = AI 失敗；[] = 沒有實質顧慮
+    had_concerns: bool         # 有沒有保留／反對理由送給 AI；和 points == [] 一起看，才分得出是不是 AI 判斷沒有實質顧慮
+
+
+async def reveal_decision(bot: discord.Client, decision: Decision) -> RevealResult:
     """把決定改成 revealed，並在討論串發揭曉結果（人數 + AI 整理）與「看表決紀錄」按鈕。
 
     不依賴 interaction，之後期限到自動揭曉也能直接呼叫。
     改狀態、讀表態、找頻道、發訊息任一步失敗都會退回 open 並把例外往上拋；
     AI 整理失敗不算失敗，揭曉結果會顯示「AI 整理暫時無法使用」。
-    回傳放進揭曉結果的 AI 重點（None = AI 失敗；[] = 沒有保留／反對意見）。
+    回傳 RevealResult：AI 重點，以及有沒有理由送給 AI（給呼叫端決定要怎麼告訴提議者）。
     """
     # 改狀態要在查資料、發訊息之前：揭曉過程中有人按表態，B 的 is_open() 檢查就會擋下
     await decisions.set_status(decision.id, decisions.STATUS_REVEALED)
@@ -151,7 +158,7 @@ async def reveal_decision(bot: discord.Client, decision: Decision) -> list[str] 
         decision.status = decisions.STATUS_OPEN
         raise
     await save_points(decision, points)
-    return points
+    return RevealResult(points, bool(summarizer.concerns_from_stances(decision, rows)))
 
 
 # ---------- /decide 的表單與流程 ----------
@@ -227,15 +234,17 @@ class DecideCog(commands.Cog):
         # 先 defer 再改狀態：defer 失敗（例如超過 3 秒）時狀態還沒動，決定不會卡在 revealed
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            points = await reveal_decision(self.bot, decision)
+            result = await reveal_decision(self.bot, decision)
         except Exception:
             # reveal_decision 已經退回 open，提議者可以再試一次
             log.exception("決定 #%s 揭曉失敗", decision.id)
             await interaction.followup.send("揭曉失敗，狀態已還原，請稍後再試。", ephemeral=True)
             return
         done = f"決定 #{decision.id} 已揭曉，之後不能再表態。"
-        if points is None:
+        if result.points is None:
             done += "\nAI 整理沒有完成，揭曉結果改顯示「AI 整理暫時無法使用」，成員仍可按「看表決紀錄」看原文。"
+        elif result.points == [] and result.had_concerns:
+            done += "\nAI 判斷這些保留／反對理由沒有具體顧慮，所以沒有整理出重點；成員可按「看表決紀錄」看原文。"
         await interaction.followup.send(done, ephemeral=True)
 
     @commands.Cog.listener()

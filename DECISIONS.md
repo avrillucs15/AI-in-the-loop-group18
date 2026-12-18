@@ -103,4 +103,7 @@
 | 輸出 | 結論紀錄 | 定案後產生，發到提議者私訊 | 欄位：日期、問題、選項、各選項表態人數、最終決定、保留意見與處理方式 | 提議者提交 PR，其他成員 review |
 
 ## 2026-12-18 — Code steward changed
+14:11
 **What:** [mengzeleecs15] is the code steward for the team from now on.
+14:46
+**What:** [avrillucs15] is the code steward for the team from now on.

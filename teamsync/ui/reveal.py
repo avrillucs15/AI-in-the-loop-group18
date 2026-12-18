@@ -87,8 +87,8 @@ def option_fields(option_name: str, count_line: str, lines: list[str]) -> list[t
     return [(first if i == 0 else continued, chunk) for i, chunk in enumerate(chunks)]
 
 
-def build_reveal_embed(decision: Decision, stances: list[Stance], names: dict[int, str]) -> discord.Embed:
-    """揭曉訊息：每個選項一欄，寫出三種立場人數，下面列出保留／反對理由。
+def build_record_embed(decision: Decision, stances: list[Stance], names: dict[int, str]) -> discord.Embed:
+    """表決紀錄：點「看表決紀錄」時只給點擊的人看。每個選項一欄，寫出三種立場人數，下面列出保留／反對理由。
 
     理由太多放不進一欄時，接到同一選項的「（續）」欄位，每則理由都完整顯示。
     只有整則訊息超過 Discord 上限（25 欄、6000 字）時才會省略，並在 footer 註明。
@@ -100,7 +100,7 @@ def build_reveal_embed(decision: Decision, stances: list[Stance], names: dict[in
         description = f"共 {responders} 人表態。以下列出各選項的立場人數與保留／反對的理由，匿名表態不顯示身份。"
     else:
         description = "還沒有人表態。"
-    title = clip(f"決定 #{decision.id} 揭曉：{decision.question}", TITLE_LIMIT)
+    title = clip(f"決定 #{decision.id} 表決紀錄：{decision.question}", TITLE_LIMIT)
     embed = discord.Embed(title=title, description=description)
 
     per_option = []   # 每個選項：(只有人數的最小欄位, 完整的所有欄位)

@@ -154,7 +154,7 @@ async def revealable(decision, monkeypatch):
     embed = discord.Embed(title="揭曉")
     build = MagicMock(return_value=embed)
     flow = AsyncMock()
-    monkeypatch.setattr(decide_cog.reveal_ui, "build_reveal_embed", build)
+    monkeypatch.setattr(decide_cog.reveal_ui, "build_record_embed", build)
     monkeypatch.setattr(summarizer, "run_summary_flow", flow)
     return SimpleNamespace(decision=decision, cog=DecideCog(bot), bot=bot, thread=thread, embed=embed,
                            build=build, flow=flow)

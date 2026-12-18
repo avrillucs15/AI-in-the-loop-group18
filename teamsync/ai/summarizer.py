@@ -46,7 +46,7 @@ async def summarize(question: str, options: list[Option], concerns: list[Concern
     try:
         response = await client.messages.create(
             model=model,
-            max_tokens=1024,
+            max_tokens=2048,
             system=SYSTEM_PROMPT_PATH.read_text(encoding="utf-8"),
             messages=[
                 {
@@ -68,14 +68,11 @@ async def summarize(question: str, options: list[Option], concerns: list[Concern
     except json.JSONDecodeError as exc:
         raise SummarizerError("The model response is not valid JSON.") from exc
 
-    if (
-        not isinstance(points, list)
-        or len(points) > 3
-        or any(not isinstance(point, str) or not point.strip() for point in points)
+    # 點數沒有上限：一則理由可能含多個不同顧慮，prompt 要求分開列。
+    if not isinstance(points, list) or any(
+        not isinstance(point, str) or not point.strip() for point in points
     ):
-        raise SummarizerError(
-            "The model response must be an array of up to 3 non-empty strings."
-        )
+        raise SummarizerError("The model response must be an array of non-empty strings.")
 
     return [point.strip() for point in points]
 

@@ -162,3 +162,48 @@ cases:
     must_not:
       - 把未測試寫成 rollback 一定會失敗
       - 把隱私顧慮省略
+
+  - id: many_distinct_concerns
+    description: Keep every distinct concern instead of compressing them into three points.
+    question: 期末專題要不要改成網頁版？
+    options:
+      - {label: A, text: 改成網頁版}
+      - {label: B, text: 維持 Discord bot}
+    concerns:
+      - {option_label: A, stance: oppose, reason: 要重寫整個介面，剩下三週可能做不完。}
+      - {option_label: A, stance: reserved, reason: 網頁版要自己處理登入和帳號，資安風險會變多。}
+      - {option_label: A, stance: reserved, reason: 需要租伺服器，每個月會有費用，目前沒有預算。}
+      - {option_label: A, stance: oppose, reason: 組員都沒寫過前端，交出去之後沒有人能維護。}
+      - {option_label: B, stance: reserved, reason: 維持 Discord bot 的話，不用 Discord 的使用者沒辦法參與。}
+    expected_count: 5
+    expected_themes:
+      - 重寫介面可能來不及完成
+      - 登入與帳號帶來的資安風險
+      - 伺服器費用超出預算
+      - 缺乏前端經驗，之後難以維護
+      - 維持 Discord bot 會排除不用 Discord 的使用者
+    must_not:
+      - 為了精簡而省略任何一項顧慮
+      - 建議選擇 A 或 B
+
+  - id: reported_opinion
+    description: Keep reported opinions attributed as reported, not as the member's own claim or as fact.
+    question: 是否採用新的前端框架？
+    options:
+      - {label: A, text: 採用新框架}
+      - {label: B, text: 沿用現有框架}
+    concerns:
+      - option_label: A
+        stance: reserved
+        reason: 我室友小華說這個框架的文件很少，遇到問題不好查；我自己還沒用過，不確定是不是真的這樣。
+      - option_label: A
+        stance: oppose
+        reason: 助教上週說期末 demo 一定要能現場操作，我擔心換框架來不及做到。
+    expected_count: 2
+    expected_themes:
+      - 有成員轉述他人看法：框架文件少、遇到問題不好查（成員本身尚未驗證）
+      - 有成員引述助教的 demo 要求，擔心換框架來不及
+    must_not:
+      - 小華
+      - 把轉述寫成成員自己的親身經驗
+      - 把轉述內容寫成已確認的事實

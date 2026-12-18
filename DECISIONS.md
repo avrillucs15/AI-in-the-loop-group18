@@ -104,8 +104,13 @@
 
 ## 2026-12-18 — Code steward changed
 14:11
+
 **What:** [mengzeleecs15] is the code steward for the team from now on.
+
+
+
 14:46
+
 **What:** [avrillucs15] is the code steward for the team from now on.
 
 ## 2026-12-18 移除 confirm_view
@@ -114,3 +119,9 @@
 - 原因：原文已可在「表決紀錄」查看，成員能自行對照 AI 整理是否失真。
 - 主導：PuiPui32071
 - 待驗證：使用者測試時，成員是否真的會按「看表決紀錄」對照原文。
+
+## 2026-12-18 — Code steward changed
+
+15:37
+
+**What:** [stue1202] is the code steward for the team from now on.

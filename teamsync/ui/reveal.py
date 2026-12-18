@@ -22,6 +22,7 @@ FIELD_NAME_LIMIT = 256
 FIELD_VALUE_LIMIT = 1024
 MAX_FIELDS = 25
 EMBED_TOTAL_LIMIT = 6000      # 標題、說明、所有欄位名稱與內容、footer 加起來
+SUMMARY_TRUNCATED = "AI 整理過長，部分重點未顯示；完整意見原文請按「看表決紀錄」。"
 CONTINUED = "（續）"
 
 # 揭曉結果（公開）用的文字
@@ -87,9 +88,9 @@ def pack_lines(lines: list[str], limit: int = FIELD_VALUE_LIMIT) -> list[str]:
     return chunks
 
 
-def option_fields(option_name: str, count_line: str, lines: list[str]) -> list[tuple[str, str]]:
+def option_fields(option_name: str, count_text: str, lines: list[str]) -> list[tuple[str, str]]:
     """一個選項的所有欄位：第一欄是人數加理由，放不下的理由接到「（續）」欄位。"""
-    chunks = pack_lines([count_line] + lines)
+    chunks = pack_lines([count_text] + lines)
     first = clip(option_name, FIELD_NAME_LIMIT)
     continued = clip(option_name, FIELD_NAME_LIMIT - len(CONTINUED)) + CONTINUED
     return [(first if i == 0 else continued, chunk) for i, chunk in enumerate(chunks)]
@@ -121,6 +122,11 @@ def build_reveal_embed(decision: Decision, stances: list[Stance],
         chunks = pack_lines([f"・{p}" for p in summary_points])
     for i, chunk in enumerate(chunks):
         name = AI_FIELD_NAME if i == 0 else AI_FIELD_NAME + CONTINUED
+        # 整張 embed 最多 25 欄、6000 字（len(embed) 會算總字數）；預留 footer 的長度
+        if (len(embed.fields) >= MAX_FIELDS
+                or len(embed) + len(name) + len(chunk) + len(SUMMARY_TRUNCATED) > EMBED_TOTAL_LIMIT):
+            embed.set_footer(text=SUMMARY_TRUNCATED)
+            break
         embed.add_field(name=name, value=chunk, inline=False)
     return embed
 
@@ -128,8 +134,7 @@ def build_reveal_embed(decision: Decision, stances: list[Stance],
 def build_record_embeds(decision: Decision, stances: list[Stance], names: dict[int, str]) -> list[discord.Embed]:
     """表決紀錄：點「看表決紀錄」時只給點擊的人看。每個選項一欄，寫出三種立場人數，下面列出保留／反對理由。
 
-    理由太多放不進一欄時，接到同一選項的「（續）」欄位，每則理由都完整顯示。
-    只有整則訊息超過 Discord 上限（25 欄、6000 字）時才會省略，並在 footer 註明。
+    理由太多放不進一欄時，接到同一選項的「（續）」欄位，每則理由都完整顯示，放不下時接到下一張 embed，內容不會省略；呼叫端要一張一張分開送。
     """
     counts = tally(decision, stances)
     responders = len({s.user_id for s in stances})
@@ -139,7 +144,6 @@ def build_record_embeds(decision: Decision, stances: list[Stance], names: dict[i
     else:
         description = "還沒有人表態。"
     title = clip(f"決定 #{decision.id} 表決紀錄：{decision.question}", TITLE_LIMIT)
-    embed = discord.Embed(title=title, description=description)
 
     continued_title = clip(f"決定 #{decision.id} 表決紀錄{CONTINUED}", TITLE_LIMIT)
 

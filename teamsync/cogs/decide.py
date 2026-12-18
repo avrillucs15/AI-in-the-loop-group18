@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 import discord
 from discord import app_commands
-from discord.ext import commands
+from discord.ext import commands, tasks
 
 from teamsync.ai import summarizer
 from teamsync.db import decisions, stances
@@ -20,6 +20,8 @@ QUESTION_MAX_LEN = 200
 OPTION_MAX_LEN = 80          # B 的立場選單會顯示選項文字，Discord 選單標籤上限 100 字
 THREAD_NAME_MAX_LEN = 100    # Discord 討論串名稱上限
 THREAD_ARCHIVE_MINUTES = 10080  # 7 天；決定可能開好幾天，避免討論串提早封存
+DEADLINE_CHECK_SECONDS = 60     # 每隔多久檢查一次有沒有決定到期
+MAX_AUTO_REVEAL_ATTEMPTS = 3    # 同一個決定自動揭曉連續失敗幾次後就放棄，避免每分鐘重試洗版
 
 log = logging.getLogger(__name__)
 
@@ -46,7 +48,7 @@ def parse_options(raw: list[str | None]) -> list[str]:
 
 
 def parse_deadline(raw: str | None, now: datetime) -> datetime:
-    """留空 = 24 小時後；否則以台灣時間解析 YYYY-MM-DD HH:MM。回傳 UTC 時間。期限只顯示，不會自動揭曉。"""
+    """留空 = 24 小時後；否則以台灣時間解析 YYYY-MM-DD HH:MM。回傳 UTC 時間。期限到時由 DecideCog 的檢查迴圈自動揭曉。"""
     text = (raw or "").strip()
     if not text:
         return now + DEFAULT_DEADLINE
@@ -64,7 +66,7 @@ def format_decision(decision: Decision) -> str:
     lines = [f"**決定 #{decision.id}：{decision.question}**"]
     lines += [f"{o.label}. {o.text}" for o in decision.options]
     lines.append(f"期限：<t:{ts}:F>（<t:{ts}:R>）")
-    lines.append(f"到期不會自動揭曉，請提議者 <@{decision.proposer_id}> 用 `/reveal {decision.id}` 揭曉。")
+    lines.append(f"期限到時會自動揭曉；提議者 <@{decision.proposer_id}> 也可以提前用 `/reveal {decision.id}` 揭曉。")
     lines.append("請到討論串按「表態」，揭曉前只有你自己看得到內容。")
     return "\n".join(lines)
 
@@ -139,6 +141,61 @@ async def post_decision(interaction: discord.Interaction, question: str, options
 class DecideCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+        self._auto_failures: dict[int, int] = {}   # 決定編號 → 自動揭曉失敗次數（只存在記憶體，重啟後歸零）
+
+    async def cog_load(self):
+        self.check_deadlines.start()
+
+    async def cog_unload(self):
+        self.check_deadlines.cancel()
+
+    @tasks.loop(seconds=DEADLINE_CHECK_SECONDS)
+    async def check_deadlines(self):
+        try:
+            expired = await decisions.list_expired(datetime.now(timezone.utc))
+        except Exception:
+            log.exception("檢查期限失敗")   # 不讓例外跑出去，否則整個迴圈會停掉
+            return
+        for decision in expired:
+            await self._auto_reveal(decision)
+
+    @check_deadlines.before_loop
+    async def _before_check_deadlines(self):
+        await self.bot.wait_until_ready()
+
+    async def _auto_reveal(self, decision: Decision) -> None:
+        """期限到了自動揭曉。步驟與 /reveal 相同，只是沒有提議者的互動可以回覆，結果只寫 log。"""
+        if self._auto_failures.get(decision.id, 0) >= MAX_AUTO_REVEAL_ATTEMPTS:
+            return
+        # 先搶揭曉權：提議者剛好同時用 /reveal 時，只有一邊會成功，不會揭曉兩次
+        if not await decisions.claim_reveal(decision.id):
+            return
+        decision.status = decisions.STATUS_REVEALED
+        try:
+            channel = self.bot.get_channel(decision.channel_id) or await self.bot.fetch_channel(decision.channel_id)
+            rows = await self._reveal(decision, channel.guild, channel)
+        except Exception:
+            self._auto_failures[decision.id] = self._auto_failures.get(decision.id, 0) + 1
+            log.exception("決定 #%s 期限到自動揭曉失敗（第 %s 次）", decision.id, self._auto_failures[decision.id])
+            return
+        log.info("決定 #%s 期限到，已自動揭曉", decision.id)
+        try:
+            await summarizer.run_summary_flow(self.bot, decision, rows)
+        except Exception:
+            log.exception("決定 #%s 的 AI 整理流程失敗", decision.id)
+
+    async def _reveal(self, decision: Decision, guild: discord.Guild, fallback_channel) -> list[Stance]:
+        """揭曉的共用步驟：發揭曉訊息。呼叫前狀態要已經是 revealed；任何一步出錯就退回 open 並把例外丟出去。"""
+        try:
+            rows = await stances.get_stances(decision.id)
+            names = await self._display_names(guild, named_user_ids(rows))
+            target = await self._reveal_channel(decision, fallback_channel)
+            await target.send(embed=reveal_ui.build_reveal_embed(decision, rows, names),
+                              allowed_mentions=discord.AllowedMentions.none())
+        except Exception:
+            await decisions.set_status(decision.id, decisions.STATUS_OPEN)
+            raise
+        return rows
 
     @app_commands.command(name="decide", description="發起一個需要大家表態的決定（會跳出表單）")
     @app_commands.guild_only()
@@ -166,14 +223,9 @@ class DecideCog(commands.Cog):
         decision.status = decisions.STATUS_REVEALED
 
         try:
-            rows = await stances.get_stances(decision.id)
-            names = await self._display_names(interaction.guild, named_user_ids(rows))
-            target = await self._reveal_channel(decision, interaction)
-            await target.send(embed=reveal_ui.build_reveal_embed(decision, rows, names),
-                              allowed_mentions=discord.AllowedMentions.none())
+            rows = await self._reveal(decision, interaction.guild, interaction.channel)
         except Exception:
-            # 揭曉沒完成（查資料、查名字、找頻道、發訊息任一步出錯）就退回 open，提議者可以再試一次
-            await decisions.set_status(decision.id, decisions.STATUS_OPEN)
+            # 揭曉沒完成（查資料、查名字、找頻道、發訊息任一步出錯）已退回 open，提議者可以再試一次
             log.exception("決定 #%s 揭曉失敗", decision.id)
             await interaction.followup.send("揭曉失敗，狀態已還原，請稍後再試。", ephemeral=True)
             return
@@ -199,8 +251,8 @@ class DecideCog(commands.Cog):
             names[uid] = member.display_name if member else f"<@{uid}>"
         return names
 
-    async def _reveal_channel(self, decision: Decision, interaction: discord.Interaction):
-        # 揭曉發在該決定的討論串；沒有討論串（開串失敗的備援情況）就發在執行指令的頻道
+    async def _reveal_channel(self, decision: Decision, fallback_channel):
+        # 揭曉發在該決定的討論串；沒有討論串（開串失敗的備援情況）就發在備援頻道（/reveal 是執行指令的頻道）
         if decision.thread_id:
             channel = self.bot.get_channel(decision.thread_id)
             if channel is None:
@@ -210,7 +262,7 @@ class DecideCog(commands.Cog):
                     channel = None
             if channel is not None:
                 return channel
-        return interaction.channel
+        return fallback_channel
 
     @commands.Cog.listener()
     async def on_interaction(self, interaction: discord.Interaction):

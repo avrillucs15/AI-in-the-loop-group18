@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 import aiosqlite
 
@@ -15,7 +15,7 @@ STATUS_REVEALED = "revealed"
 STATUS_CONCLUDED = "concluded"
 VALID_STATUSES = (STATUS_OPEN, STATUS_REVEALED, STATUS_CONCLUDED)
 
-CLOSED_MESSAGE = "這個決定已經揭曉，不能再表態。"
+CLOSED_MESSAGE = "這個決定已經截止或揭曉，不能再表態。"
 
 
 async def create_decision(guild_id: int, channel_id: int, proposer_id: int, question: str,
@@ -81,6 +81,28 @@ async def set_status(decision_id: int, status: str) -> None:
         await db.commit()
 
 
-def is_open(decision: Decision) -> bool:
-    """還能不能表態。B 的表態按鈕與表單送出時都要呼叫；False 時回覆 CLOSED_MESSAGE。"""
-    return decision.status == STATUS_OPEN
+async def claim_reveal(decision_id: int) -> bool:
+    """原子地把 open 改成 revealed。回傳 True 表示這次呼叫搶到揭曉權；
+    False 表示已經被別人（例如提議者剛用 /reveal）揭曉了，自動揭曉要跳過。"""
+    async with connect() as db:
+        cur = await db.execute("UPDATE decisions SET status = ? WHERE id = ? AND status = ?",
+                               (STATUS_REVEALED, decision_id, STATUS_OPEN))
+        await db.commit()
+        return cur.rowcount == 1
+
+
+async def list_expired(now: datetime) -> list[Decision]:
+    """狀態還是 open、但期限已到的決定（自動揭曉要處理的）。"""
+    async with connect() as db:
+        cur = await db.execute("SELECT id FROM decisions WHERE status = ?", (STATUS_OPEN,))
+        ids = [row[0] for row in await cur.fetchall()]
+        found = [await _load(db, "id", i) for i in ids]
+    return [d for d in found if d is not None and d.deadline <= now]
+
+
+def is_open(decision: Decision, now: datetime | None = None) -> bool:
+    """還能不能表態：狀態是 open 且還沒過期限。B 的表態按鈕與表單送出時都要呼叫；False 時回覆 CLOSED_MESSAGE。
+
+    期限到了但自動揭曉還沒跑到（最多約一個檢查週期）時，也不能再表態。"""
+    now = now or datetime.now(timezone.utc)
+    return decision.status == STATUS_OPEN and now < decision.deadline

@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -6,7 +6,7 @@ import discord
 import pytest
 
 from teamsync.db import decisions, stances
-from teamsync.db.connection import init_db
+from teamsync.db.connection import connect, init_db
 from teamsync.models import Stance, StanceType
 from teamsync.ui import record_view
 from teamsync.ui.record_view import (
@@ -103,6 +103,38 @@ async def test_click_before_reveal_is_rejected(revealed):
     interaction.response.send_message.assert_awaited_once_with(NOT_REVEALED_MESSAGE, ephemeral=True)
     interaction.user.send.assert_not_awaited()
     r.build.assert_not_called()
+
+
+async def test_click_after_deadline_but_before_reveal_is_rejected(revealed):
+    # 期限已過但還停在 open（自動揭曉沒跑到或失敗）時，不能看原文；不能靠 is_open() 判斷
+    r = revealed
+    await decisions.set_status(r.decision.id, decisions.STATUS_OPEN)
+    past = datetime.now(timezone.utc) - timedelta(hours=1)
+    async with connect() as db:
+        await db.execute("UPDATE decisions SET deadline = ? WHERE id = ?", (past.isoformat(), r.decision.id))
+        await db.commit()
+    interaction = fake_interaction()
+    await handle_record_click(interaction, r.decision.id)
+
+    interaction.response.send_message.assert_awaited_once_with(NOT_REVEALED_MESSAGE, ephemeral=True)
+    interaction.user.send.assert_not_awaited()
+    r.build.assert_not_called()
+
+
+async def test_click_with_unknown_status_is_rejected(revealed, monkeypatch):
+    r = revealed
+    real_get = record_view.get_decision
+
+    async def weird_status(decision_id):
+        d = await real_get(decision_id)
+        d.status = "archived"
+        return d
+    monkeypatch.setattr(record_view, "get_decision", weird_status)
+    interaction = fake_interaction()
+    await handle_record_click(interaction, r.decision.id)
+
+    interaction.response.send_message.assert_awaited_once_with(NOT_REVEALED_MESSAGE, ephemeral=True)
+    interaction.user.send.assert_not_awaited()
 
 
 async def test_click_unknown_decision(revealed):

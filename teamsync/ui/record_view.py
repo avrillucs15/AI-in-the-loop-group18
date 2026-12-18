@@ -9,7 +9,7 @@ import logging
 
 import discord
 
-from teamsync.db.decisions import get_decision, is_open
+from teamsync.db.decisions import STATUS_CONCLUDED, STATUS_REVEALED, get_decision
 from teamsync.db.stances import get_stances
 from teamsync.models import Stance
 from teamsync.ui import reveal as reveal_ui
@@ -18,6 +18,9 @@ from teamsync.ui import reveal as reveal_ui
 # 不能和 "stance:"、"sform:" 撞前綴
 RECORD_BUTTON_PREFIX = "record:"
 RECORD_BUTTON_LABEL = "看表決紀錄"
+# 只有真的揭曉過的決定能看原文。不用 is_open()：它判斷的是「還能不能表態」，
+# 會看期限，到期但還沒揭曉（自動揭曉沒跑到或失敗）時也是 False，用它會提早洩漏原文
+VIEWABLE_STATUSES = (STATUS_REVEALED, STATUS_CONCLUDED)
 
 NOT_FOUND_MESSAGE = "找不到這個決定。"
 NOT_REVEALED_MESSAGE = "這個決定還沒揭曉，揭曉後才能看表決紀錄。"
@@ -63,7 +66,7 @@ async def handle_record_click(interaction: discord.Interaction, decision_id: int
     if decision is None:
         await interaction.response.send_message(NOT_FOUND_MESSAGE, ephemeral=True)
         return
-    if is_open(decision):
+    if decision.status not in VIEWABLE_STATUSES:
         await interaction.response.send_message(NOT_REVEALED_MESSAGE, ephemeral=True)
         return
 

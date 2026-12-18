@@ -2,7 +2,7 @@ import json
 from datetime import datetime, timezone
 
 from teamsync.models import Decision, Option, Stance, StanceType
-from teamsync.ui.reveal import AI_FIELD_NAME, FIELD_VALUE_LIMIT, build_record_embeds, build_reveal_embed, count_line, EMBED_TOTAL_LIMIT, MAX_FIELDS, NO_CONCERNS, reason_lines, SUMMARY_UNAVAILABLE, tally
+from teamsync.ui.reveal import AI_FIELD_NAME, FIELD_VALUE_LIMIT, build_record_embeds, build_reveal_embed, count_line, EMBED_TOTAL_LIMIT, MAX_FIELDS, NO_CONCERNS, reason_lines, SUMMARY_TRUNCATED, SUMMARY_UNAVAILABLE, tally
 
 S, R, O = StanceType.SUPPORT, StanceType.RESERVED, StanceType.OPPOSE
 ANON_ID, NAMED_ID = 111111111111, 222222222222
@@ -157,3 +157,11 @@ def test_reveal_long_summary_continues_without_clipping():
     assert all(len(f.value) <= FIELD_VALUE_LIMIT for f in ai)
     joined = "\n".join(f.value for f in ai)
     assert all(f"・{p}" in joined for p in points)        # 每一點都完整出現
+
+
+def test_reveal_too_long_summary_stays_within_limit():
+    points = [f"{i}" + "顧" * 299 for i in range(40)]      # 約 12000 字，超過 6000
+    embed = build_reveal_embed(make_decision(), sample_stances(), points)
+    assert len(embed) <= EMBED_TOTAL_LIMIT and len(embed.fields) <= MAX_FIELDS
+    assert embed.footer.text == SUMMARY_TRUNCATED
+    assert any(f.name == "B. 可以 demo" for f in embed.fields)   # 每個選項的人數都還在

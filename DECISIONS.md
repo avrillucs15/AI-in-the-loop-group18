@@ -102,6 +102,12 @@
 | 輸出 | 表決紀錄 | 成員點擊「看表決紀錄」時發到成員私訊 | 每個選項的支持／保留／反對人數 + 保留與反對意見原文（匿名或具名） | 點擊「看表決紀錄」的成員 |
 | 輸出 | 結論紀錄 | 定案後產生，發到提議者私訊 | 欄位：日期、問題、選項、各選項表態人數、最終決定、保留意見與處理方式 | 提議者提交 PR，其他成員 review |
 
+## 2026-12-18 — Code steward changed
+14:11
+**What:** [mengzeleecs15] is the code steward for the team from now on.
+14:46
+**What:** [avrillucs15] is the code steward for the team from now on.
+
 ## 2026-12-18 移除 confirm_view
 - 移除 AI 整理的提議者確認（confirm_view）：AI 整理直接放進揭曉結果。
 - 捨棄：發布前由提議者把關 AI 內容。

@@ -401,12 +401,37 @@ async def test_auto_reveal_skips_decision_already_revealed_by_proposer(expired):
 async def test_auto_reveal_failure_restores_open_and_stops_after_max_attempts(expired):
     r = expired
     r.thread.send.side_effect = discord.HTTPException(MagicMock(status=403, reason="Forbidden"), "no access")
+    r.bot.get_user = lambda uid: SimpleNamespace(send=AsyncMock())   # 放棄時會私訊提議者
     for _ in range(decide_cog.MAX_AUTO_REVEAL_ATTEMPTS + 2):
         await r.cog.check_deadlines.coro(r.cog)
 
     assert (await decisions.get_decision(r.decision.id)).status == "open"
     assert r.thread.send.await_count == decide_cog.MAX_AUTO_REVEAL_ATTEMPTS
     assert await summaries.get_published_points(r.decision.id) == []    # 沒揭曉成功就不存 AI 重點
+
+
+async def test_auto_reveal_gives_up_and_dms_proposer_once(expired):
+    r = expired
+    r.thread.send.side_effect = discord.HTTPException(MagicMock(status=403, reason="Forbidden"), "no access")
+    proposer = SimpleNamespace(send=AsyncMock())
+    r.bot.get_user = lambda uid: proposer if uid == r.decision.proposer_id else None
+    for _ in range(decide_cog.MAX_AUTO_REVEAL_ATTEMPTS + 2):
+        await r.cog.check_deadlines.coro(r.cog)
+
+    proposer.send.assert_awaited_once()                  # 放棄的那一次通知，之後不再重複
+    assert f"/reveal {r.decision.id}" in proposer.send.call_args.args[0]
+
+
+async def test_auto_reveal_dm_failure_does_not_break_loop(expired):
+    r = expired
+    r.thread.send.side_effect = discord.HTTPException(MagicMock(status=403, reason="Forbidden"), "no access")
+    proposer = SimpleNamespace(send=AsyncMock(side_effect=discord.Forbidden(MagicMock(status=403, reason="x"), "dm closed")))
+    r.bot.get_user = lambda uid: proposer
+    for _ in range(decide_cog.MAX_AUTO_REVEAL_ATTEMPTS + 2):
+        await r.cog.check_deadlines.coro(r.cog)          # 私訊被拒也不能讓迴圈丟出例外
+
+    proposer.send.assert_awaited_once()
+    assert (await decisions.get_decision(r.decision.id)).status == "open"
 
 
 async def test_auto_reveal_ai_failure_does_not_undo_reveal(expired):
@@ -452,6 +477,23 @@ async def test_reveal_decision_raises_already_revealed_without_touching_status(r
 
     assert (await decisions.get_decision(r.decision.id)).status == "revealed"   # 不是我們改的，不能退回 open
     r.thread.send.assert_not_awaited()
+    r.flow.assert_not_awaited()
+
+
+async def test_reveal_loses_race_to_auto_reveal(revealable, monkeypatch):
+    # reveal_error 檢查通過後，自動揭曉剛好先搶到
+    r = revealable
+    real_claim = decisions.claim_reveal
+
+    async def auto_reveal_wins_first(decision_id):
+        await decisions.set_status(decision_id, decisions.STATUS_REVEALED)
+        return await real_claim(decision_id)               # → False
+    monkeypatch.setattr(decisions, "claim_reveal", auto_reveal_wins_first)
+    interaction = await run_reveal(r)
+
+    interaction.followup.send.assert_awaited_once_with("這個決定已經揭曉過了。", ephemeral=True)
+    assert (await decisions.get_decision(r.decision.id)).status == "revealed"   # 沒有被退回 open
+    r.thread.send.assert_not_awaited()                                          # 沒有發第二張卡片
     r.flow.assert_not_awaited()
 
 

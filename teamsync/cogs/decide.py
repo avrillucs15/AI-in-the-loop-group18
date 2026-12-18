@@ -252,11 +252,25 @@ class DecideCog(commands.Cog):
         except AlreadyRevealed:
             return    # 提議者剛好同時用 /reveal 揭曉了
         except Exception:
-            self._auto_failures[decision.id] = self._auto_failures.get(decision.id, 0) + 1
-            log.exception("決定 #%s 期限到自動揭曉失敗（第 %s 次）", decision.id, self._auto_failures[decision.id])
+            count = self._auto_failures.get(decision.id, 0) + 1
+            self._auto_failures[decision.id] = count
+            log.exception("決定 #%s 期限到自動揭曉失敗（第 %s 次）", decision.id, count)
+            if count == MAX_AUTO_REVEAL_ATTEMPTS:
+                await self._notify_auto_reveal_failed(decision)
             return
         log.info("決定 #%s 期限到，已自動揭曉（AI 整理：%s）", decision.id,
                  "失敗" if result.points is None else "完成")
+
+    async def _notify_auto_reveal_failed(self, decision: Decision) -> None:
+        """自動揭曉放棄時私訊提議者一次；不發在討論串，因為失敗原因很可能就是發不進討論串。
+        私訊失敗只記 log，不影響檢查迴圈。"""
+        try:
+            user = self.bot.get_user(decision.proposer_id) or await self.bot.fetch_user(decision.proposer_id)
+            await user.send(f"決定 #{decision.id}「{decision.question}」期限到自動揭曉失敗，"
+                            f"請到伺服器用 `/reveal {decision.id}` 手動揭曉。",
+                            allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException:
+            log.exception("決定 #%s 自動揭曉失敗，也無法私訊提議者", decision.id)
 
     @app_commands.command(name="decide", description="發起一個需要大家表態的決定（會跳出表單）")
     @app_commands.guild_only()

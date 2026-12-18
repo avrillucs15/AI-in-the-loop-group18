@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 
@@ -6,7 +7,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from teamsync.ai import summarizer
-from teamsync.db import decisions, stances
+from teamsync.db import decisions, stances, summaries
 from teamsync.models import Decision, Stance
 from teamsync.ui import reveal as reveal_ui
 from teamsync.ui.progress import build_progress_text
@@ -21,6 +22,7 @@ QUESTION_MAX_LEN = 200
 OPTION_MAX_LEN = 80          # B 的立場選單會顯示選項文字，Discord 選單標籤上限 100 字
 THREAD_NAME_MAX_LEN = 100    # Discord 討論串名稱上限
 THREAD_ARCHIVE_MINUTES = 10080  # 7 天；決定可能開好幾天，避免討論串提早封存
+SUMMARY_TIMEOUT_SECONDS = 30   # Anthropic SDK 預設要等 10 分鐘，揭曉不能卡這麼久
 
 log = logging.getLogger(__name__)
 
@@ -103,28 +105,53 @@ async def reveal_channel(bot: discord.Client, decision: Decision):
     raise LookupError(f"決定 #{decision.id} 找不到可以發揭曉訊息的頻道")
 
 
-async def reveal_decision(bot: discord.Client, decision: Decision) -> list[Stance]:
-    """把決定改成 revealed，並在討論串發揭曉結果（只有人數）與「看表決紀錄」按鈕。
+async def summary_points(decision: Decision, rows: list[Stance]) -> list[str] | None:
+    """揭曉結果要放的 AI 重點；AI 失敗、逾時或任何錯誤都回傳 None，不讓 AI 害揭曉失敗。"""
+    try:
+        return await asyncio.wait_for(summarizer.summarize_stances(decision, rows), SUMMARY_TIMEOUT_SECONDS)
+    except Exception:
+        log.exception("決定 #%s 的 AI 整理失敗，揭曉結果改顯示「暫時無法使用」", decision.id)
+        return None
+
+
+async def save_points(decision: Decision, points: list[str] | None) -> None:
+    """揭曉訊息發出後才存，/conclude 會用 get_published_points() 讀回；存檔失敗只記 log，揭曉照樣成立。"""
+    if points == []:          # 沒有保留／反對意見，沒有東西要存
+        return
+    try:
+        if points is None:
+            await summaries.save_summary(decision.id, [], "failed")
+        else:
+            await summaries.save_summary(decision.id, points, "published")
+    except Exception:
+        log.exception("決定 #%s 的 AI 整理存檔失敗", decision.id)
+
+
+async def reveal_decision(bot: discord.Client, decision: Decision) -> list[str] | None:
+    """把決定改成 revealed，並在討論串發揭曉結果（人數 + AI 整理）與「看表決紀錄」按鈕。
 
     不依賴 interaction，之後期限到自動揭曉也能直接呼叫。
-    任一步失敗都會退回 open 並把例外往上拋，呼叫端決定要怎麼告訴使用者。
-    成功時回傳所有表態，給 AI 整理流程用。
+    改狀態、讀表態、找頻道、發訊息任一步失敗都會退回 open 並把例外往上拋；
+    AI 整理失敗不算失敗，揭曉結果會顯示「AI 整理暫時無法使用」。
+    回傳放進揭曉結果的 AI 重點（None = AI 失敗；[] = 沒有保留／反對意見）。
     """
     # 改狀態要在查資料、發訊息之前：揭曉過程中有人按表態，B 的 is_open() 檢查就會擋下
     await decisions.set_status(decision.id, decisions.STATUS_REVEALED)
     decision.status = decisions.STATUS_REVEALED
     try:
         rows = await stances.get_stances(decision.id)
-        target = await reveal_channel(bot, decision)
-        # 揭曉結果只有人數、不列名字；理由原文放在按鈕背後的表決紀錄
-        await target.send(embed=reveal_ui.build_reveal_embed(decision, rows),
+        target = await reveal_channel(bot, decision)     # 先確定發得出去，才花一次 AI 呼叫
+        points = await summary_points(decision, rows)
+        # 揭曉結果只有人數與 AI 整理、不列名字；理由原文放在按鈕背後的表決紀錄
+        await target.send(embed=reveal_ui.build_reveal_embed(decision, rows, points),
                           view=make_record_view(decision.id),
                           allowed_mentions=discord.AllowedMentions.none())
-    except BaseException:
+    except BaseException:     # 連取消也要退回，不然決定會卡在 revealed
         await decisions.set_status(decision.id, decisions.STATUS_OPEN)
         decision.status = decisions.STATUS_OPEN
         raise
-    return rows
+    await save_points(decision, points)
+    return points
 
 
 # ---------- /decide 的表單與流程 ----------
@@ -200,20 +227,16 @@ class DecideCog(commands.Cog):
         # 先 defer 再改狀態：defer 失敗（例如超過 3 秒）時狀態還沒動，決定不會卡在 revealed
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            rows = await reveal_decision(self.bot, decision)
+            points = await reveal_decision(self.bot, decision)
         except Exception:
             # reveal_decision 已經退回 open，提議者可以再試一次
             log.exception("決定 #%s 揭曉失敗", decision.id)
             await interaction.followup.send("揭曉失敗，狀態已還原，請稍後再試。", ephemeral=True)
             return
-        await interaction.followup.send(f"決定 #{decision.id} 已揭曉，之後不能再表態。", ephemeral=True)
-
-        # AI 整理失敗不影響揭曉（C 會記 failed；這裡再兜底，避免例外冒到指令層）
-        try:
-            await summarizer.run_summary_flow(self.bot, decision, rows)
-        except Exception:
-            log.exception("決定 #%s 的 AI 整理流程失敗", decision.id)
-            await interaction.followup.send("AI 整理沒有完成，揭曉結果不受影響。", ephemeral=True)
+        done = f"決定 #{decision.id} 已揭曉，之後不能再表態。"
+        if points is None:
+            done += "\nAI 整理沒有完成，揭曉結果改顯示「AI 整理暫時無法使用」，成員仍可按「看表決紀錄」看原文。"
+        await interaction.followup.send(done, ephemeral=True)
 
     @commands.Cog.listener()
     async def on_interaction(self, interaction: discord.Interaction):

@@ -21,8 +21,8 @@ async def save_summary(decision_id: int, points: list[str], status: str) -> None
 
 
 async def get_published_points(decision_id: int) -> list[str]:
-    """最近一次「提議者確認發布」的 AI 摘要重點；沒發布過（失敗、不發布、沒整理）回傳空陣列。
-    /conclude 產生決策紀錄時使用，只取已發布的，不會把沒經過提議者確認的內容寫進紀錄。"""
+    """最近一次放進揭曉結果（published）的 AI 摘要重點；沒發布過（AI 失敗、沒有保留／反對意見）回傳空陣列。
+    /conclude 產生決策紀錄時使用，只取已公開過的，不會把成員沒看過的內容寫進紀錄。"""
     async with connect() as db:
         cur = await db.execute(
             "SELECT points_json FROM ai_summaries WHERE decision_id = ? AND status = 'published'"

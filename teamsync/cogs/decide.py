@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import discord
 from discord import app_commands
-from discord.ext import commands
+from discord.ext import commands, tasks
 
 from teamsync.ai import summarizer
 from teamsync.db import decisions, stances, summaries
@@ -23,6 +23,8 @@ QUESTION_MAX_LEN = 200
 OPTION_MAX_LEN = 80          # B 的立場選單會顯示選項文字，Discord 選單標籤上限 100 字
 THREAD_NAME_MAX_LEN = 100    # Discord 討論串名稱上限
 THREAD_ARCHIVE_MINUTES = 10080  # 7 天；決定可能開好幾天，避免討論串提早封存
+DEADLINE_CHECK_SECONDS = 60     # 每隔多久檢查一次有沒有決定到期
+MAX_AUTO_REVEAL_ATTEMPTS = 3    # 同一個決定自動揭曉連續失敗幾次後就放棄，避免每分鐘重試洗版
 SUMMARY_TIMEOUT_SECONDS = 30   # Anthropic SDK 預設要等 10 分鐘，揭曉不能卡這麼久
 
 log = logging.getLogger(__name__)
@@ -50,7 +52,7 @@ def parse_options(raw: list[str | None]) -> list[str]:
 
 
 def parse_deadline(raw: str | None, now: datetime) -> datetime:
-    """留空 = 24 小時後；否則以台灣時間解析 YYYY-MM-DD HH:MM。回傳 UTC 時間。期限只顯示，不會自動揭曉。"""
+    """留空 = 24 小時後；否則以台灣時間解析 YYYY-MM-DD HH:MM。回傳 UTC 時間。期限到時由 DecideCog 的檢查迴圈自動揭曉。"""
     text = (raw or "").strip()
     if not text:
         return now + DEFAULT_DEADLINE
@@ -68,7 +70,7 @@ def format_decision(decision: Decision) -> str:
     lines = [f"**決定 #{decision.id}：{decision.question}**"]
     lines += [f"{o.label}. {o.text}" for o in decision.options]
     lines.append(f"期限：<t:{ts}:F>（<t:{ts}:R>）")
-    lines.append(f"到期不會自動揭曉，請提議者 <@{decision.proposer_id}> 用 `/reveal {decision.id}` 揭曉。")
+    lines.append(f"期限到時會自動揭曉；提議者 <@{decision.proposer_id}> 也可以提前用 `/reveal {decision.id}` 揭曉。")
     lines.append("請到討論串按「表態」，揭曉前只有你自己看得到內容。")
     return "\n".join(lines)
 
@@ -128,6 +130,10 @@ async def save_points(decision: Decision, points: list[str] | None) -> None:
         log.exception("決定 #%s 的 AI 整理存檔失敗", decision.id)
 
 
+class AlreadyRevealed(Exception):
+    """決定已經不是 open（提議者與自動揭曉同時揭曉時，搶輸的那一邊）。"""
+
+
 @dataclass
 class RevealResult:
     points: list[str] | None   # 放進揭曉結果的 AI 重點：None = AI 失敗；[] = 沒有實質顧慮
@@ -137,13 +143,17 @@ class RevealResult:
 async def reveal_decision(bot: discord.Client, decision: Decision) -> RevealResult:
     """把決定改成 revealed，並在討論串發揭曉結果（人數 + AI 整理）與「看表決紀錄」按鈕。
 
-    不依賴 interaction，之後期限到自動揭曉也能直接呼叫。
-    改狀態、讀表態、找頻道、發訊息任一步失敗都會退回 open 並把例外往上拋；
+    不依賴 interaction，/reveal 與期限到自動揭曉共用。
+    一開始用 claim_reveal() 原子地把 open 改成 revealed；已經被別人揭曉就丟 AlreadyRevealed
+    （此時狀態不是我們改的，不能退回 open）。
+    之後讀表態、找頻道、發訊息任一步失敗都會退回 open 並把例外往上拋；
     AI 整理失敗不算失敗，揭曉結果會顯示「AI 整理暫時無法使用」。
     回傳 RevealResult：AI 重點，以及有沒有理由送給 AI（給呼叫端決定要怎麼告訴提議者）。
     """
-    # 改狀態要在查資料、發訊息之前：揭曉過程中有人按表態，B 的 is_open() 檢查就會擋下
-    await decisions.set_status(decision.id, decisions.STATUS_REVEALED)
+    # 搶揭曉權要在查資料、發訊息之前：揭曉過程中有人按表態，B 的 is_open() 檢查就會擋下；
+    # 一條 UPDATE ... WHERE status = 'open'，所以 /reveal 與自動揭曉同時進來只有一邊成功
+    if not await decisions.claim_reveal(decision.id):
+        raise AlreadyRevealed(decision.id)
     decision.status = decisions.STATUS_REVEALED
     try:
         rows = await stances.get_stances(decision.id)
@@ -211,6 +221,56 @@ async def post_decision(interaction: discord.Interaction, question: str, options
 class DecideCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+        self._auto_failures: dict[int, int] = {}   # 決定編號 → 自動揭曉失敗次數（只存在記憶體，重啟後歸零）
+
+    async def cog_load(self):
+        self.check_deadlines.start()
+
+    async def cog_unload(self):
+        self.check_deadlines.cancel()
+
+    @tasks.loop(seconds=DEADLINE_CHECK_SECONDS)
+    async def check_deadlines(self):
+        try:
+            expired = await decisions.list_expired(datetime.now(timezone.utc))
+        except Exception:
+            log.exception("檢查期限失敗")   # 不讓例外跑出去，否則整個迴圈會停掉
+            return
+        for decision in expired:
+            await self._auto_reveal(decision)
+
+    @check_deadlines.before_loop
+    async def _before_check_deadlines(self):
+        await self.bot.wait_until_ready()
+
+    async def _auto_reveal(self, decision: Decision) -> None:
+        """期限到了自動揭曉。和 /reveal 走同一個 reveal_decision()，只是沒有提議者的互動可以回覆，結果只寫 log。"""
+        if self._auto_failures.get(decision.id, 0) >= MAX_AUTO_REVEAL_ATTEMPTS:
+            return
+        try:
+            result = await reveal_decision(self.bot, decision)   # 含搶揭曉權、AI 整理、按鈕、存檔
+        except AlreadyRevealed:
+            return    # 提議者剛好同時用 /reveal 揭曉了
+        except Exception:
+            count = self._auto_failures.get(decision.id, 0) + 1
+            self._auto_failures[decision.id] = count
+            log.exception("決定 #%s 期限到自動揭曉失敗（第 %s 次）", decision.id, count)
+            if count == MAX_AUTO_REVEAL_ATTEMPTS:
+                await self._notify_auto_reveal_failed(decision)
+            return
+        log.info("決定 #%s 期限到，已自動揭曉（AI 整理：%s）", decision.id,
+                 "失敗" if result.points is None else "完成")
+
+    async def _notify_auto_reveal_failed(self, decision: Decision) -> None:
+        """自動揭曉放棄時私訊提議者一次；不發在討論串，因為失敗原因很可能就是發不進討論串。
+        私訊失敗只記 log，不影響檢查迴圈。"""
+        try:
+            user = self.bot.get_user(decision.proposer_id) or await self.bot.fetch_user(decision.proposer_id)
+            await user.send(f"決定 #{decision.id}「{decision.question}」期限到自動揭曉失敗，"
+                            f"請到伺服器用 `/reveal {decision.id}` 手動揭曉。",
+                            allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException:
+            log.exception("決定 #%s 自動揭曉失敗，也無法私訊提議者", decision.id)
 
     @app_commands.command(name="decide", description="發起一個需要大家表態的決定（會跳出表單）")
     @app_commands.guild_only()
@@ -235,6 +295,9 @@ class DecideCog(commands.Cog):
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
             result = await reveal_decision(self.bot, decision)
+        except AlreadyRevealed:
+            await interaction.followup.send("這個決定已經揭曉過了。", ephemeral=True)
+            return
         except Exception:
             # reveal_decision 已經退回 open，提議者可以再試一次
             log.exception("決定 #%s 揭曉失敗", decision.id)

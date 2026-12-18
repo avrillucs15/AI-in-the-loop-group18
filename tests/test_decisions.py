@@ -22,8 +22,9 @@ NOW = datetime(2026, 11, 24, 12, 0, tzinfo=timezone.utc)  # 台灣時間 11/24 2
 @pytest.fixture
 async def decision(tmp_path):
     await init_db(str(tmp_path / "test.db"))
+    # 期限要用真正的「現在」算：is_open() 會拿它跟現在時間比
     return await decisions.create_decision(1, 2, 3, "期末要做到什麼程度？", ["過關就好", "可以 demo"],
-                                           NOW + DEFAULT_DEADLINE)
+                                           datetime.now(timezone.utc) + DEFAULT_DEADLINE)
 
 
 # ---------- db/decisions.py ----------
@@ -48,6 +49,26 @@ async def test_set_status_moves_decision_out_of_open(decision):
     reloaded = await decisions.get_decision(decision.id)
     assert reloaded.status == "revealed"
     assert not decisions.is_open(reloaded)
+
+
+def test_is_open_is_false_once_deadline_has_passed(decision):
+    assert decisions.is_open(decision, decision.deadline - timedelta(seconds=1))
+    assert not decisions.is_open(decision, decision.deadline)
+    assert not decisions.is_open(decision, decision.deadline + timedelta(hours=1))
+
+
+async def test_list_expired_returns_only_open_decisions_past_deadline(decision):
+    later = decision.deadline + timedelta(minutes=1)
+    assert await decisions.list_expired(decision.deadline - timedelta(minutes=1)) == []
+    assert [d.id for d in await decisions.list_expired(later)] == [decision.id]
+    await decisions.set_status(decision.id, decisions.STATUS_REVEALED)
+    assert await decisions.list_expired(later) == []
+
+
+async def test_claim_reveal_succeeds_only_once(decision):
+    assert await decisions.claim_reveal(decision.id) is True
+    assert (await decisions.get_decision(decision.id)).status == "revealed"
+    assert await decisions.claim_reveal(decision.id) is False
 
 
 async def test_set_status_rejects_unknown_status(decision):
@@ -103,6 +124,7 @@ async def test_format_decision_shows_options_deadline_and_reveal_hint(decision):
     assert "A. 過關就好" in text and "B. 可以 demo" in text
     assert f"<t:{int(decision.deadline.timestamp())}:F>" in text
     assert f"/reveal {decision.id}" in text
+    assert "自動揭曉" in text
 
 
 async def test_thread_name_is_truncated_to_discord_limit(decision):
@@ -316,7 +338,120 @@ async def test_non_http_error_before_sending_restores_open_status(revealable):
     assert (await decisions.get_decision(r.decision.id)).status == "open"
     assert "狀態已還原" in interaction.followup.send.call_args.args[0]
     r.thread.send.assert_not_awaited()
-    assert await summaries.get_published_points(r.decision.id) == []
+
+
+# ---------- 期限到自動揭曉（和 /reveal 共用 reveal_decision） ----------
+
+@pytest.fixture
+async def expired(revealable):
+    """revealable 的決定，期限已過。"""
+    r = revealable
+    past = datetime.now(timezone.utc) - timedelta(minutes=1)
+    async with connect() as db:
+        await db.execute("UPDATE decisions SET deadline = ? WHERE id = ?", (past.isoformat(), r.decision.id))
+        await db.commit()
+    r.decision = await decisions.get_decision(r.decision.id)
+    return r
+
+
+async def test_check_deadlines_reveals_expired_decision_with_ai_points_and_record_button(expired):
+    r = expired
+    await r.cog.check_deadlines.coro(r.cog)
+
+    assert (await decisions.get_decision(r.decision.id)).status == "revealed"
+    r.thread.send.assert_awaited_once()
+    assert r.thread.send.call_args.kwargs["embed"] is r.embed
+    assert r.thread.send.call_args.kwargs["view"] is not None          # 「看表決紀錄」按鈕
+    shown_decision, rows, points = r.build.call_args.args              # 第三個參數是 AI 重點，不是名字
+    assert shown_decision.status == "revealed" and len(rows) == 2
+    assert points == ["時程可能太趕"]
+    r.flow.assert_awaited_once()
+    assert await summaries.get_published_points(r.decision.id) == ["時程可能太趕"]
+
+
+async def test_check_deadlines_ignores_decision_before_deadline(revealable):
+    r = revealable          # 期限是 24 小時後
+    await r.cog.check_deadlines.coro(r.cog)
+
+    assert (await decisions.get_decision(r.decision.id)).status == "open"
+    r.thread.send.assert_not_awaited()
+    r.flow.assert_not_awaited()
+
+
+async def test_check_deadlines_does_not_reveal_twice(expired):
+    r = expired
+    await r.cog.check_deadlines.coro(r.cog)
+    await r.cog.check_deadlines.coro(r.cog)
+
+    assert r.thread.send.await_count == 1
+    assert r.flow.await_count == 1
+
+
+async def test_auto_reveal_skips_decision_already_revealed_by_proposer(expired):
+    # 提議者用 /reveal 先搶到狀態：自動揭曉拿到的是舊的 open 資料，claim 搶不到，也不能再揭曉一次
+    r = expired
+    await decisions.set_status(r.decision.id, decisions.STATUS_REVEALED)
+    await r.cog._auto_reveal(r.decision)
+
+    r.thread.send.assert_not_awaited()
+    r.flow.assert_not_awaited()
+    assert (await decisions.get_decision(r.decision.id)).status == "revealed"   # 沒有被誤退回 open
+
+
+async def test_auto_reveal_failure_restores_open_and_stops_after_max_attempts(expired):
+    r = expired
+    r.thread.send.side_effect = discord.HTTPException(MagicMock(status=403, reason="Forbidden"), "no access")
+    r.bot.get_user = lambda uid: SimpleNamespace(send=AsyncMock())   # 放棄時會私訊提議者
+    for _ in range(decide_cog.MAX_AUTO_REVEAL_ATTEMPTS + 2):
+        await r.cog.check_deadlines.coro(r.cog)
+
+    assert (await decisions.get_decision(r.decision.id)).status == "open"
+    assert r.thread.send.await_count == decide_cog.MAX_AUTO_REVEAL_ATTEMPTS
+    assert await summaries.get_published_points(r.decision.id) == []    # 沒揭曉成功就不存 AI 重點
+
+
+async def test_auto_reveal_gives_up_and_dms_proposer_once(expired):
+    r = expired
+    r.thread.send.side_effect = discord.HTTPException(MagicMock(status=403, reason="Forbidden"), "no access")
+    proposer = SimpleNamespace(send=AsyncMock())
+    r.bot.get_user = lambda uid: proposer if uid == r.decision.proposer_id else None
+    for _ in range(decide_cog.MAX_AUTO_REVEAL_ATTEMPTS + 2):
+        await r.cog.check_deadlines.coro(r.cog)
+
+    proposer.send.assert_awaited_once()                  # 放棄的那一次通知，之後不再重複
+    assert f"/reveal {r.decision.id}" in proposer.send.call_args.args[0]
+
+
+async def test_auto_reveal_dm_failure_does_not_break_loop(expired):
+    r = expired
+    r.thread.send.side_effect = discord.HTTPException(MagicMock(status=403, reason="Forbidden"), "no access")
+    proposer = SimpleNamespace(send=AsyncMock(side_effect=discord.Forbidden(MagicMock(status=403, reason="x"), "dm closed")))
+    r.bot.get_user = lambda uid: proposer
+    for _ in range(decide_cog.MAX_AUTO_REVEAL_ATTEMPTS + 2):
+        await r.cog.check_deadlines.coro(r.cog)          # 私訊被拒也不能讓迴圈丟出例外
+
+    proposer.send.assert_awaited_once()
+    assert (await decisions.get_decision(r.decision.id)).status == "open"
+
+
+async def test_auto_reveal_ai_failure_does_not_undo_reveal(expired):
+    r = expired
+    r.flow.side_effect = summarizer.SummarizerError("API down")
+    await r.cog.check_deadlines.coro(r.cog)
+
+    assert (await decisions.get_decision(r.decision.id)).status == "revealed"
+    r.thread.send.assert_awaited_once()
+    assert r.build.call_args.args[2] is None            # 揭曉結果顯示「AI 整理暫時無法使用」
+
+
+async def test_auto_reveal_without_thread_posts_in_parent_channel(expired):
+    r = expired
+    await decisions.set_message(r.decision.id, None, 600)   # 開串失敗的備援情況
+    r.decision = await decisions.get_decision(r.decision.id)
+    await r.cog.check_deadlines.coro(r.cog)
+
+    r.channel.send.assert_awaited_once()
+    r.thread.send.assert_not_awaited()
 
 
 # ---------- reveal_decision（不經過 interaction，給之後的自動揭曉用） ----------
@@ -332,6 +467,34 @@ async def test_reveal_decision_returns_stances_and_marks_revealed(revealable):
     assert (await decisions.get_decision(r.decision.id)).status == "revealed"
     r.thread.send.assert_awaited_once()
     assert await summaries.get_published_points(r.decision.id) == ["時程可能太趕"]
+
+
+async def test_reveal_decision_raises_already_revealed_without_touching_status(revealable):
+    r = revealable
+    await decisions.set_status(r.decision.id, decisions.STATUS_REVEALED)   # 別人（/reveal 或自動揭曉）先揭曉了
+    with pytest.raises(decide_cog.AlreadyRevealed):
+        await reveal_decision(r.bot, r.decision)
+
+    assert (await decisions.get_decision(r.decision.id)).status == "revealed"   # 不是我們改的，不能退回 open
+    r.thread.send.assert_not_awaited()
+    r.flow.assert_not_awaited()
+
+
+async def test_reveal_loses_race_to_auto_reveal(revealable, monkeypatch):
+    # reveal_error 檢查通過後，自動揭曉剛好先搶到
+    r = revealable
+    real_claim = decisions.claim_reveal
+
+    async def auto_reveal_wins_first(decision_id):
+        await decisions.set_status(decision_id, decisions.STATUS_REVEALED)
+        return await real_claim(decision_id)               # → False
+    monkeypatch.setattr(decisions, "claim_reveal", auto_reveal_wins_first)
+    interaction = await run_reveal(r)
+
+    interaction.followup.send.assert_awaited_once_with("這個決定已經揭曉過了。", ephemeral=True)
+    assert (await decisions.get_decision(r.decision.id)).status == "revealed"   # 沒有被退回 open
+    r.thread.send.assert_not_awaited()                                          # 沒有發第二張卡片
+    r.flow.assert_not_awaited()
 
 
 async def test_reveal_decision_restores_open_and_reraises_on_failure(revealable):

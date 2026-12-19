@@ -21,7 +21,7 @@ The request contains:
 
 Discord user IDs and names are not fields in the request payload. However, a member could include identifying information in their free-text reason; that text is sent to the API, and the prompt asks the model not to repeat identifying details in its summary. Avoid sending sensitive real-world details during testing.
 
-The model must return only a JSON array of zero to three non-empty strings. Similar reasons about the same core concern should be combined; distinct concerns should remain separate. Empty or non-substantive input should produce `[]`. The summarizer rejects malformed JSON and invalid output shape with `SummarizerError`.
+The model must return only a JSON array of non-empty strings. Similar reasons about the same core concern should be combined; distinct concerns should remain separate. Empty or non-substantive input should produce `[]`. The summarizer rejects malformed JSON and invalid output shape with `SummarizerError`.
 
 ## Human control and current status
 

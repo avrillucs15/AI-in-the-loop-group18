@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import secrets
 
 import discord
 
@@ -15,7 +16,9 @@ log = logging.getLogger(__name__)
 
 # 討論串裡「表態」按鈕的 custom_id 前綴，格式為 "stance:<decision_id>"，由 decide.py 的 on_interaction 接手
 STANCE_BUTTON_PREFIX = "stance:"
-# 表單內元件的 custom_id 前綴；不能以 "stance:" 開頭，否則會被 decide.py 的 on_interaction 誤接
+# 表單內元件的 custom_id 前綴；不能以 "stance:" 開頭，否則會被 decide.py 的 on_interaction 誤接。
+# 完整格式為 "sform:<decision_id>:<nonce>:..."，nonce 每份表單不同：ephemeral 表單在 discord.py 裡
+# 都登記在 message_id=None 底下，custom_id 若相同，後開的表單會蓋掉先開的，多人無法同時表態
 FORM_PREFIX = "sform:"
 
 MAX_OPTIONS = 3            # 3 個立場選單 + 具名選單 + 送出鈕 = Discord 一則訊息最多 5 列
@@ -87,9 +90,9 @@ def format_summary(decision: Decision, stances: list[Stance]) -> str:
 class OptionSelect(discord.ui.Select):
     """單一選項的立場選單（支持／保留／反對），current 為上一次的選擇，用來預選。"""
 
-    def __init__(self, decision_id: int, option: Option, current: StanceType | None, row: int):
+    def __init__(self, decision_id: int, nonce: str, option: Option, current: StanceType | None, row: int):
         super().__init__(
-            custom_id=f"{FORM_PREFIX}{decision_id}:opt:{option.id}",
+            custom_id=f"{FORM_PREFIX}{decision_id}:{nonce}:opt:{option.id}",
             placeholder=f"{option.label}. {option.text}"[:150],  # Discord placeholder 上限 150 字
             min_values=1, max_values=1, row=row,
             options=[
@@ -113,9 +116,9 @@ class OptionSelect(discord.ui.Select):
 class AnonymitySelect(discord.ui.Select):
     """匿名／具名選單；套用到這次表態的所有選項。"""
 
-    def __init__(self, decision_id: int, anonymous: bool, row: int):
+    def __init__(self, decision_id: int, nonce: str, anonymous: bool, row: int):
         super().__init__(
-            custom_id=f"{FORM_PREFIX}{decision_id}:anon",
+            custom_id=f"{FORM_PREFIX}{decision_id}:{nonce}:anon",
             min_values=1, max_values=1, row=row,
             options=[
                 discord.SelectOption(label="匿名（揭曉時不顯示你的名字）", value="anon", default=anonymous),
@@ -133,9 +136,9 @@ class AnonymitySelect(discord.ui.Select):
 class SubmitButton(discord.ui.Button):
     """送出鈕：檢查是否每個選項都選了；有保留／反對就先彈出理由表單，否則直接送出。"""
 
-    def __init__(self, decision_id: int, row: int):
+    def __init__(self, decision_id: int, nonce: str, row: int):
         super().__init__(label="送出", style=discord.ButtonStyle.success,
-                         custom_id=f"{FORM_PREFIX}{decision_id}:submit", row=row)
+                         custom_id=f"{FORM_PREFIX}{decision_id}:{nonce}:submit", row=row)
 
     async def callback(self, interaction: discord.Interaction):
         form: StanceFormView = self.view
@@ -195,12 +198,14 @@ class StanceFormView(discord.ui.View):
         self.anonymous: bool = prev[0].anonymous if prev else True  # 第一次表態預設匿名
         # 開啟表單的那次 interaction；逾時時用它改寫訊息，由 handle_stance_click 在送出後設定
         self.origin: discord.Interaction | None = None
+        # 每份表單專屬的 custom_id 片段，避免多人（或同一人重開）的表單互相覆蓋，見 FORM_PREFIX 說明
+        self.nonce = secrets.token_hex(4)
 
         # 版面：第 0..n-1 列為各選項的立場選單，接著是具名選單，最後一列是送出鈕
         for row, option in enumerate(decision.options):
-            self.add_item(OptionSelect(decision.id, option, self.choices.get(option.id), row))
-        self.add_item(AnonymitySelect(decision.id, self.anonymous, row=len(decision.options)))
-        self.add_item(SubmitButton(decision.id, row=len(decision.options) + 1))
+            self.add_item(OptionSelect(decision.id, self.nonce, option, self.choices.get(option.id), row))
+        self.add_item(AnonymitySelect(decision.id, self.nonce, self.anonymous, row=len(decision.options)))
+        self.add_item(SubmitButton(decision.id, self.nonce, row=len(decision.options) + 1))
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         # 訊息是 ephemeral，理論上只有本人看得到；這裡再保險擋一次

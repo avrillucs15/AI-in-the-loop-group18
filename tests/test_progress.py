@@ -135,3 +135,36 @@ async def test_refresh_does_nothing_before_first_message_exists(tmp_path):
     await refresh_progress(FakeBot(channel), d)  # message_id 還是 None，不該出錯
 
     assert channel.asked_for is None
+
+
+async def test_concurrent_refreshes_are_serialized(tmp_path):
+    """兩次 refresh 同時跑時要排隊；最後寫上去的一定是最新的名單。"""
+    import asyncio
+
+    from teamsync.ui import progress
+
+    d, opt = await make_posted_decision(tmp_path, thread_id=777)
+    await stances.save_stances(d.id, 10, [Stance(10, opt, StanceType.SUPPORT)])
+
+    active, max_active = 0, 0
+
+    class SlowMessage(FakeMessage):
+        async def edit(self, **kwargs):
+            nonlocal active, max_active
+            active += 1
+            max_active = max(max_active, active)
+            await asyncio.sleep(0.01)
+            await super().edit(**kwargs)
+            active -= 1
+
+    msg = SlowMessage("已表態 0 人")
+    bot = FakeBot(FakeChannel(msg))
+
+    first = asyncio.create_task(refresh_progress(bot, d))
+    await asyncio.sleep(0)                      # 讓第一次 refresh 先讀到舊名單
+    await stances.save_stances(d.id, 20, [Stance(20, opt, StanceType.SUPPORT)])
+    await asyncio.gather(first, refresh_progress(bot, d))
+
+    assert max_active == 1
+    assert msg.content == "已表態 2 人：<@10> <@20>"
+    assert progress._refresh_locks == {}        # 用完的鎖會清掉

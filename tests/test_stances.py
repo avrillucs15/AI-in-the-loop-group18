@@ -126,3 +126,37 @@ async def test_form_fits_discord_limits_and_prefills_previous():
     assert len(fields) == 3
     assert all(len(f["label"]) <= 45 and f["required"] for f in fields)
     assert fields[1]["value"] == "舊理由"       # 重新表態時帶入上次的理由
+
+
+# ---------- 多人同時表態：表單 custom_id 不能互相覆蓋 ----------
+
+def _custom_ids(view) -> set[str]:
+    return {c["custom_id"] for r in view.to_components() for c in r["components"]}
+
+
+async def test_forms_for_same_decision_have_distinct_custom_ids():
+    d = make_decision()
+    a, b = StanceFormView(d, 7, []), StanceFormView(d, 8, [])
+    again = StanceFormView(d, 7, [])            # 同一人重開表單也要不同
+    assert _custom_ids(a).isdisjoint(_custom_ids(b))
+    assert _custom_ids(a).isdisjoint(_custom_ids(again))
+
+
+async def test_view_store_routes_each_user_to_own_form():
+    """重現 bug：ephemeral 表單在 discord.py 裡都登記在 message_id=None 底下。"""
+    from discord.ui.view import ViewStore
+
+    d = make_decision()
+    store = ViewStore(state=None)
+    a, b = StanceFormView(d, 7, []), StanceFormView(d, 8, [])
+    store.add_view(a, None)                     # A 先按「表態」
+    store.add_view(b, None)                     # B 接著按「表態」
+
+    a_select = next(i for i in a.children if getattr(i, "option_id", None) == 11)
+    key = (a_select.type.value, a_select.custom_id)
+    assert store._views[None][key].view is a    # A 的選單仍然送到 A 的表單
+
+    b.stop()
+    store.remove_view(b)                        # B 送出後
+    assert store._views[None][key].view is a    # A 的表單不受影響
+    a.stop()                                    # 收掉 view 的逾時計時器

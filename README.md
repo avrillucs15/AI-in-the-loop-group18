@@ -1,6 +1,6 @@
 # TeamSync
 
-讓團隊在 Discord 做決定前，每個人先私下表態（支持／有保留／反對），再同時揭曉。
+讓團隊在 Discord 做決定前，每個人先私下表態（支持／保留／反對），再同時揭曉。
 
 ## 架構
 <img width="1344" height="820" alt="image" src="https://github.com/user-attachments/assets/917e5064-d9a3-421d-9a4d-55074c1387f3" />
@@ -20,7 +20,7 @@
    - macOS / Linux：`cp .env.example .env`
    - Windows（PowerShell）：`Copy-Item .env.example .env`
 4. 啟動：`python -m teamsync.bot`，看到「已登入」即成功
-5. 在 Discord 試 `/ping`、`/decide 問題 | 選項A | 選項B`、按「表態」、`/reveal 編號`
+5. 在 Discord 試 `/ping`、`/decide`（在表單填問題與選項）、按「表態」、`/reveal 編號`、按「看表決紀錄」
 
 ## 環境變數
 
@@ -48,15 +48,18 @@ bot 啟動時會從專案根目錄的 `.env` 讀取設定（`teamsync/config.py`
 | `/ping` | 確認 bot 是否正常運作 |
 
 | 按鈕與自動功能 | 說明 |
-| 表態 | 對每個選項選擇「支持／可以接受但有保留／反對」，選後兩者時必須填理由，並可選擇匿名或具名；只有自己看得到，揭曉前可以重新表態 |
+| --- | --- |
+| 表態 | 對每個選項選擇「支持／保留／反對」，選後兩者時必須填理由，並可選擇匿名或具名；只有自己看得到，揭曉前可以重新表態 |
 | 表態人數 | 討論串首則訊息會顯示已表態的人，但不顯示任何人的立場內容 |
-| AI 整理 | 揭曉後，AI 會把保留與反對意見整理成重點，直接放進揭曉結果並標示「AI 整理」（不經人工確認，成員可按「看表決紀錄」對照原文）；AI 不會收到任何人的名字 |
+| 揭曉結果 | 揭曉時發在討論串，只顯示各選項的支持／保留／反對人數與 AI 整理的重點，不顯示理由原文和任何人的名字 |
+| 看表決紀錄 | 揭曉結果下方的按鈕；按下後 bot 會私訊完整表決紀錄給你，包含各選項的人數與每則保留／反對理由的原文（匿名者顯示「匿名」，具名者顯示名字）。只有已揭曉的決定能看；收不到私訊時，請到 Discord 的隱私設定允許伺服器成員私訊 |
+| AI 整理 | 揭曉時，AI 會把保留與反對意見整理成重點，直接放進揭曉結果並標示「AI 整理」（不經人工確認，成員可按「看表決紀錄」對照原文）；AI 失敗或逾時會顯示「AI 整理暫時無法使用」；AI 不會收到任何人的名字 |
 
 ## 測試
 
 `pytest`
 
-執行 10 個 AI prompt 案例（會呼叫設定的 Anthropic 模型並產生 API 費用）：
+執行 12 個 AI prompt 案例（會呼叫設定的 Anthropic 模型並產生 API 費用）：
 
 `python tests/prompt_suite/run_suite.py`
 
@@ -76,4 +79,8 @@ bot 啟動時會從專案根目錄的 `.env` 讀取設定（`teamsync/config.py`
 4. 填寫完畢 <br>
    <img width="680" height="250" alt="image" src="https://github.com/user-attachments/assets/fcf5cb7d-af67-4e7e-a367-3a5b37892e1e" />
 5. 使用 `/reveal` 揭曉決定 <br>
-   <img width="718" height="615" alt="image" src="https://github.com/user-attachments/assets/e4b31a58-db71-4b96-9953-cadce307e63f" />
+   <img width="475" height="388" alt="image" src="https://github.com/user-attachments/assets/fadfd7a0-e433-4dce-a041-f975916bd10b" />
+6. 點擊 `看表決紀錄` ，bot 會以私訊方式提供表決意見原文（匿名的意見會顯示匿名） <br>
+   <img width="472" height="313" alt="image" src="https://github.com/user-attachments/assets/c727ab52-9dc8-4177-9ca4-db8a04b22dc8" />
+7. 使用 `/conclude` 記錄最終決定，bot 會產生可貼進 DECISIONS.md 的紀錄 <br>
+   <img width="692" height="235" alt="image" src="https://github.com/user-attachments/assets/ab0c37c7-5e90-4b47-93f9-fe6711f4fcee" />

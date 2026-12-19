@@ -86,6 +86,9 @@
 | 每個選項都要發表，但選項常常會混在一起評估 | 暫定理由應綁在選項，或由每人只寫一次，之後解決 |
 
 ## 2026-12-16 目前調整方向討論
+
+**Steward：** PuiPui32071
+
 1.  /reveal 顯示所有意見的原文會太長：調整「揭曉結果」的內容，並新增「表決紀錄」
 2. 目前限制 AI 整理重點在 3 點以內，可能忽略某些意見：調整 prompt，不強制列 3 點以內
 3. 每個選項都要發表，但選項常常會混在一起評估：設計核心目的是要保留反對意見，所以維持要針對每個保留和反對的選項發表意見
@@ -139,3 +142,7 @@
 15:59
 
 **What:** [PuiPui32071] is the code steward for the team from now on.
+
+## 2026-12-19 — Code steward changed
+
+**What:** [avrillucs15] is the code steward for the team from now on.

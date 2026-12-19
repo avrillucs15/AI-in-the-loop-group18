@@ -1,3 +1,5 @@
+import asyncio
+
 import discord
 
 from teamsync.db.stances import get_responder_ids
@@ -5,6 +7,11 @@ from teamsync.models import Decision
 
 # 名單太長會超過 Discord 單則訊息 2000 字上限，超過這個人數就只列前面幾位
 MAX_LISTED = 20
+
+# 每個決定一把鎖：兩人幾乎同時送出時，「讀名單 → 改訊息」要排隊，
+# 否則較晚完成的 edit 可能帶著較舊的名單，把較新的人數蓋掉
+# 值是 [鎖, 正在使用的人數]；人數歸零就移除，字典不會隨決定數量一直長大
+_refresh_locks: dict[int, list] = {}
 
 
 def build_progress_text(decision: Decision, responder_names: list[str]) -> str:
@@ -29,6 +36,18 @@ async def refresh_progress(bot, decision: Decision) -> None:
     """
     if decision.message_id is None:
         return  # 首則訊息還沒發出去（set_message 之前）
+    entry = _refresh_locks.setdefault(decision.id, [asyncio.Lock(), 0])
+    entry[1] += 1
+    try:
+        async with entry[0]:
+            await _refresh_progress_locked(bot, decision)
+    finally:
+        entry[1] -= 1
+        if entry[1] == 0:
+            del _refresh_locks[decision.id]
+
+
+async def _refresh_progress_locked(bot, decision: Decision) -> None:
     ids = await get_responder_ids(decision.id)
     progress = build_progress_text(decision, [f"<@{uid}>" for uid in ids])
 
